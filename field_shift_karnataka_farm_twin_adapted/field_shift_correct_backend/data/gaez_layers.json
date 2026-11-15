@@ -1,0 +1,15 @@
+{
+  "_comment": "Add one file path per crop only after downloading and validating the matching FAO/IIASA GAEZ crop-specific layer. Do not point every crop to the same raster.",
+  "Ragi": "",
+  "Maize": "",
+  "Jowar": "",
+  "Green gram": "",
+  "Black gram": "",
+  "Chickpea": "",
+  "Groundnut": "",
+  "Soybean": "",
+  "Cotton": "",
+  "Rice": "",
+  "Sunflower": "",
+  "Pigeon pea": ""
+}

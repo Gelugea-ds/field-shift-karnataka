@@ -1,0 +1,15 @@
+{
+  "_comment": "Populate from the actual FAO/IIASA GAEZ v5 download metadata for each crop-specific layer. A raster alone is not enough to identify suitability semantics.",
+  "Ragi": {},
+  "Maize": {},
+  "Jowar": {},
+  "Green gram": {},
+  "Black gram": {},
+  "Chickpea": {},
+  "Groundnut": {},
+  "Soybean": {},
+  "Cotton": {},
+  "Rice": {},
+  "Sunflower": {},
+  "Pigeon pea": {}
+}

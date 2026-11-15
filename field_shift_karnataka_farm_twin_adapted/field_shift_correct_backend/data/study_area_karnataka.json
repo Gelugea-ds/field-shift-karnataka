@@ -1,0 +1,34 @@
+{
+  "project": "Field Shift",
+  "coverage": {
+    "state": "Karnataka",
+    "country": "India",
+    "admin_level": "district",
+    "district_selection": "user_selects_at_runtime"
+  },
+  "study_period": {
+    "default_start": "2026-06-01",
+    "default_end": "2026-10-31",
+    "user_configurable": true
+  },
+  "boundary_source": {
+    "service": "https://webgis1.nic.in/nicstreet/rest/services/admin2024/MapServer",
+    "district_layer_id": 10,
+    "state_field": "stname",
+    "district_field": "dtname",
+    "state_filter": "stname='Karnataka'",
+    "output_spatial_reference": 4326,
+    "note": "The backend retrieves all Karnataka district polygons and filters the selected district. Verify boundary changes against official state notifications."
+  },
+  "products": {
+    "power": "NASA POWER Daily API",
+    "smap": "SPL3SMP_E.006",
+    "gpm_late": "GPM_3IMERGDL.07",
+    "gpm_final": "GPM_3IMERGDF.07",
+    "modis": "MOD13Q1.061",
+    "ecostress_lst": "ECO_L2T_LSTE.002",
+    "ecostress_et": "ECO_L3T_JET.002",
+    "gedi": "GEDI04_B.002 optional"
+  },
+  "status": "Statewide district-selection configuration; data are acquired for selected district and selected period on demand."
+}

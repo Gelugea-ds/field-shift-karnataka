@@ -1,0 +1,54 @@
+{
+  "note": "Product short names/versions are discovery metadata, not local datasets. Confirm collection versions and access restrictions in NASA CMR before each run.",
+  "products": {
+    "smap": {
+      "short_name": "SPL3SMP_E",
+      "version": "006",
+      "provider": "NSIDC_ECS",
+      "description": "SMAP enhanced L3 daily soil moisture, nominal 9 km",
+      "role": "surface soil moisture"
+    },
+    "gpm": {
+      "short_name": "GPM_3IMERGDF",
+      "version": "07",
+      "provider": "GES_DISC",
+      "description": "IMERG V07 daily Final Run precipitation; GES DISC / Earthdata Cloud; DOI 10.5067/GPM/IMERGDF/DAY/07; precipitation in mm/day",
+      "role": "precipitation (research-oriented final product; latency applies)"
+    },
+    "modis": {
+      "short_name": "MOD13Q1",
+      "version": "061",
+      "provider": "LPDAAC_ECS",
+      "description": "MODIS Terra vegetation indices, 16-day, 250 m",
+      "role": "NDVI/EVI vegetation condition"
+    },
+    "ecostress_lst": {
+      "short_name": "ECO_L2T_LSTE",
+      "version": "002",
+      "provider": "LPDAAC_ECS",
+      "description": "ECOSTRESS tiled land surface temperature/emissivity",
+      "role": "land surface temperature"
+    },
+    "ecostress_et": {
+      "short_name": "ECO_L3T_JET",
+      "version": "002",
+      "provider": "LPDAAC_ECS",
+      "description": "ECOSTRESS tiled evapotranspiration",
+      "role": "evapotranspiration"
+    },
+    "gedi": {
+      "short_name": "GEDI04_B",
+      "version": "002",
+      "provider": "LPDAAC_ECS",
+      "description": "GEDI gridded aboveground biomass density",
+      "role": "optional vegetation structure context"
+    },
+    "gpm_late": {
+      "short_name": "GPM_3IMERGDL",
+      "version": "07",
+      "provider": "GES_DISC",
+      "description": "IMERG V07 daily Late Run precipitation",
+      "role": "precipitation (lower latency; provisional relative to Final)"
+    }
+  }
+}

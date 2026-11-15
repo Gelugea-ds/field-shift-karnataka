@@ -1,0 +1,121 @@
+# Field Shift — backend
+
+Field Shift is an existing React/Vite + FastAPI prototype for Karnataka farm decision support. It reports source availability and prototype limitations instead of substituting illustrative values for measurements.
+
+## Architecture and current data status
+
+| Source | Runtime status | Measurements in recommendations |
+|---|---|---|
+| NASA POWER Daily API | Live point/district-grid queries; 3 attempts; 12-hour successful-response disk cache | Temperature, corrected precipitation, humidity, wind and solar, with period and live/cached status |
+| KSRSAC/K-GIS district boundary GeoJSON | Bundled, transformed EPSG:32643 to EPSG:4326; 31 names and valid non-overlapping polygons; served locally. NIC admin2024 is the live network fallback, with successful results cached 30 days. | Full district polygons, including Vijayanagara |
+| SMAP SPL3SMP_E.006 | CMR/download/QA processing code present; no granules or processed raster bundled | Unavailable unless SMAP_RASTER is set |
+| GPM IMERG Final GPM_3IMERGDF.07 | CMR discovery + NASA Harmony/HOSS bbox/variable subsetting, daily product validation, district-area statistics, summary cache, and district/timeseries API implemented; no verified downloaded granules in this workspace | Unavailable until backend Earthdata token or username/password is configured and `POST /satellite/gpm/process` retrieves and processes spatial subsets. No Early/Late fallback. |
+| MODIS MOD13Q1.061 | Discovery/download and NDVI QA processing code present; no granules/raster bundled | Unavailable unless MODIS_NDVI_RASTER is set |
+| ECOSTRESS LST/ET | Discovery/download and QA processing code present; no granules/raster bundled | Unavailable unless raster paths are set |
+| GAEZ | Crop-specific raster sampling hooks; no validated crop layers bundled | Unavailable until individual crop layers are configured |
+
+NASA POWER is operational. GPM pipeline code is integrated, but no GPM granules or actual GPM district summaries were generated in this workspace. The GPM endpoint reports unavailable until a real download and processing succeeds; a mocked test is not a live NASA test. Other satellite catalogue entries are not claims that data have been downloaded.
+
+## Setup (Windows PowerShell)
+
+    cd "C:\Users\Argha Maity\Downloads\field_shift_karnataka_farm_twin_adapted\field_shift_correct_backend"
+    ..\.venv\Scripts\Activate.ps1
+    Copy-Item .env.example .env
+    pip install -r requirements.txt
+    uvicorn app:app --reload
+
+API docs: http://127.0.0.1:8000/docs. /recommendations/district accepts district, dates, soil inputs, irrigation, season and priority. /karnataka/boundaries serves the bundled KSRSAC/K-GIS GeoJSON after 31-name, WGS84 bounds, geometry validity and overlap validation. It uses NIC admin2024 only if the local layer is absent or invalid, and labels the source.
+
+## Configuration and Earthdata
+
+Copy .env.example to .env. Never commit credentials. For NASA Earthdata downloads, set `EARTHDATA_TOKEN` (preferred when you have an Earthdata Login token), or set `EARTHDATA_USERNAME` and `EARTHDATA_PASSWORD`. The `earthaccess` environment strategy is used with persistence disabled; interactive login is disabled and secrets are not logged or sent to React. NASA documents CMR plus the earthaccess Python package as supported Earthdata Cloud access. The implementation downloads required daily granules through earthaccess and clips them locally; a 0.1-degree global daily granule is about 12 MB, so multi-month windows require meaningful download space and time.
+
+Optional:
+
+- FIELD_SHIFT_CACHE_DIR: persistent cache root (default backend .cache); successful POWER responses expire after 12 hours, boundaries after 30 days.
+- FIELD_SHIFT_PROCESSED_DIR: where processed raster derivatives are written.
+- FIELD_SHIFT_DOWNLOAD_DIR: where raw product granules and a download manifest are written.
+- Raster variables in .env.example: paths to actual QA-screened GeoTIFFs.
+
+Acquire raw granules:
+
+    python scripts/download_selected_products.py --west 74.0 --south 11.5 --east 78.6 --north 18.5 --start 2026-06-01 --end 2026-10-31 --products gpm,modis,smap --limit 10
+
+Refresh the official K-GIS boundary layer and its provenance record:
+
+    python scripts/download_karnataka_boundaries.py
+
+Process a granule only with its matching product QA companion:
+
+    python scripts/process_satellite_granules.py --product gpm --input downloads\gpm\IMERG_daily.nc4
+    python scripts/process_satellite_granules.py --product modis --input downloads\modis\MOD13Q1.hdf
+    python scripts/process_satellite_granules.py --product smap --input downloads\smap\SMAP.h5
+
+Process GPM for a chosen district and date range through the API (after setting credentials):
+
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/satellite/gpm/process?district=Gadag&start_date=2025-06-01&end_date=2025-10-31"
+
+Then retrieve daily observations or the cached summary:
+
+    Invoke-RestMethod -Uri "http://127.0.0.1:8000/satellite/gpm/district/Gadag?start_date=2025-06-01&end_date=2025-10-31"
+
+GPM endpoints also include `/satellite/gpm/status` and `/satellite/gpm/metadata`. GPM API acquisition uses CMR granule metadata plus NASA Harmony/HOSS to spatially subset the requested variable and bounding box before transfer; no obsolete on-premises GES DISC URL is hardcoded. The generic multi-product CLI still uses earthaccess for its selected raw-product downloads.
+
+GPM daily product uses the top-level V07 `precipitation` variable, units `mm/day`, fill values masked, and CF scale/offset decoded by xarray. The service also requests `precipitation_cnt` and reports its mean valid half-hour sample count as coverage context; it is not treated as a NASA quality score, and no undocumented count threshold discards precipitation values. Daily district values are cosine-latitude area-weighted means of valid pixel centers inside the Karnataka district polygon. Temporal coverage is valid observed days divided by requested days; spatial coverage is valid in-district weight divided by all in-district weight; missing days/pixels remain missing. The period total sums daily district means, not pixels. Cache key includes product, version, canonical district, dates, and processing version. Each response reports `processed_at_utc`, source files, granule IDs, valid counts, spatial/temporal coverage, and failures.
+
+When a matching cached GPM summary has at least 80% temporal and mean spatial coverage and its date months fit the requested season, recommendation water scoring uses GPM instead of POWER rainfall. Otherwise it uses POWER rainfall (or an explicitly configured seasonal GPM raster), never adds both rainfall totals together. POWER remains available as a separate comparison series, and differences do not constitute validation. The 80% cutoff and seasonal month mapping are conservative application policy settings, not NASA data quality certification.
+
+## Model and limits
+
+data/crops.json says its crop water, temperature, pH and season values are indicative prototype parameters. No verified Karnataka crop-specific agronomy threshold references are embedded, so the model has not been scientifically validated and does not claim those values are sourced recommendations. Scoring reports feature evidence coverage separately from model validity, omits missing satellite values, and makes no synthetic irrigation-to-rainfall conversion. Soil type is captured but not scored because there are no sourced soil compatibility rules. Rotation family and legume logic is heuristic, not an agronomic validation.
+
+Responses and UI label rankings: “Prototype decision-support recommendation — requires local agronomist verification.” Rainfall is the accumulated total across the requested period, not an annual value unless the period covers a year. SMAP is surface soil moisture, not root-zone moisture. ECOSTRESS LST is not 2-m air temperature.
+
+## District boundary provenance and terms
+
+The bundled 31-polygon map came from the Karnataka Government KSRSAC/K-GIS District Boundaries Shapefile, portal version KSRSAC/KGIS/GoK-1.0 (portal last updated 2026-04-21). Source CRS EPSG:32643 was transformed to EPSG:4326. Names including Bengaluru South/Ramanagara, Kalaburgi/Kalaburagi and Kolara/Kolar were normalized. The validator confirms 31 unique expected names, Vijayanagara, valid Polygon/MultiPolygon geometries, Karnataka bounds and no pairwise positive-area overlaps. Provenance and source archive SHA-256 are in data/karnataka_districts_provenance.json.
+
+KSRSAC says its map data are representational and need validation, are not for legal use, and are not for commercial use. Obtain authorization and revalidate before deployment or redistribution. The NWIC/SOI portal resource inspected as an alternate has only 30 Karnataka polygons and omits Vijayanagara, so it is not used.
+
+## Tests and verification
+
+    pytest -q
+    python -m compileall -q .
+    python scripts/verify_pipeline.py
+
+Mocked tests cover POWER retry/cache, NIC retry and successful-boundary disk fallback, missing measurements, rainfall/irrigation behavior, crop evidence, rotation-family screening and satellite QA functions. verify_pipeline.py makes real POWER and CMR requests, checks Earthdata configuration and probes a running API; its output is a live connectivity check, not inferred from unit tests.
+
+## Primary references
+
+- NASA POWER Daily API: https://power.larc.nasa.gov/docs/services/api/temporal/daily/
+- NASA CMR Search API: https://cmr.earthdata.nasa.gov/search/site/docs/search/api.html
+- NASA Earthaccess authentication: https://earthaccess.readthedocs.io/en/stable/user/howto/authenticate/
+- NASA GPM IMERG products and run latency: https://gpm.nasa.gov/data/imerg
+- NASA GPM IMERG V07 FAQ for applications users (variable, units, run guidance): https://gpm.nasa.gov/resources/documents/imerg-v07-faq-applications-users
+- NASA GPM IMERG Final daily V07 dataset/DOI: https://doi.org/10.5067/GPM/IMERGDF/DAY/07
+- NASA Harmony Python client and GES DISC migration to Earthdata Cloud: https://github.com/nasa/gesdisc-tutorials and https://github.com/nasa/gesdisc-tutorials/blob/main/user-guidance/GES_DISC_Migration_to_Earthdata_Website_and_Earthdata_Cloud.md
+- IMERG V07 release notes: https://gpm.nasa.gov/resources/documents/imerg-v07-release-notes
+- SMAP SPL3SMP_E V006 guide: https://nsidc.org/data/spl3smp_e/versions/6
+- MODIS MOD13Q1 V061: https://lpdaac.usgs.gov/products/mod13q1v061/
+
+## District MODIS NDVI and SMAP soil moisture API
+
+MODIS/SMAP retrieval is separate from GPM and NASA POWER. `GET` endpoints read a previously processed local summary and never start a download. Start retrieval explicitly with `POST`; FastAPI queues that work in a background task. Earthdata credentials stay in the backend environment (`EARTHDATA_TOKEN` or `EARTHDATA_USERNAME` + `EARTHDATA_PASSWORD`).
+
+```text
+GET  /satellite/indices/status
+GET  /satellite/modis/metadata
+GET  /satellite/smap/metadata
+GET  /satellite/modis/district/{district}/timeseries?start_date=2025-07-01&end_date=2025-07-31
+GET  /satellite/smap/district/{district}/timeseries?start_date=2025-07-01&end_date=2025-07-31
+GET  /satellite/{modis|smap}/process-status?district=Mysuru&start_date=2025-07-01&end_date=2025-07-31
+POST /satellite/{modis|smap}/process?district=Mysuru&start_date=2025-07-01&end_date=2025-07-31
+```
+
+Responses contain the product/version/provider, requested period, observed dates, district statistics, per-date valid pixel counts and spatial coverage, missing dates, quality rules, granule names, processing time, source/cache status, and any unavailable reason. MOD13Q1 dates are 16-day composite start dates (not daily values); NDVI uses the documented 0.0001 scale. SPL3SMP_E is a daily near-surface retrieval in m³/m³; AM and PM are retained separately in each observation, and the summary does not represent root-zone moisture.
+
+Only product-quality-screened pixels are summarized. MODIS uses the shared strict `modis_vi_scale_and_mask` rule and requires SummaryQA class 0. SMAP uses the shared retrieval quality/success mask and NSIDC recommended flag values 0 or 8. Incomplete temporal coverage is kept visible; null observations are never replaced by zero. The summaries are decision-support context only and do not alter the existing crop suitability or rotation scores.
+- NWIC district boundary dataset: https://nwdp.nwic.gov.in/dataset/district-boundary
+- Karnataka KSRSAC/K-GIS district boundaries and terms: https://kgis.ksrsac.in/kgis/downloads.aspx
+- Survey of India vector catalog: https://www.surveyofindia.gov.in/UserFiles/files/Vector%20Data%20Catalog%202025%281%29.pdf
+- Karnataka crop parameters: not sourced/validated in this prototype; consult UAS/KVK package-of-practices and field soil tests before use.

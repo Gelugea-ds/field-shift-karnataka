@@ -1,0 +1,60 @@
+{
+  "project": "Field Shift",
+  "state": "Karnataka",
+  "district": "Dharwad",
+  "admin_level": "district",
+  "study_period": {
+    "start": "2026-06-01",
+    "end": "2026-10-31"
+  },
+  "timezone": "Asia/Kolkata",
+  "boundary_source": {
+    "type": "India government GIS REST service",
+    "service": "https://webgis1.nic.in/nicstreet/rest/services/admin2024/MapServer",
+    "layer_id": 10,
+    "where": "dtname='Dharwad'",
+    "fallback_reference": "Survey of India Karnataka district map PDF; not a machine-readable polygon"
+  },
+  "data_products": {
+    "power": {
+      "type": "NASA POWER Daily API",
+      "purpose": "daily air temperature, precipitation, humidity, wind, solar; sampled across district POWER grid cells"
+    },
+    "smap": {
+      "short_name": "SPL3SMP_E",
+      "version": "006",
+      "purpose": "daily 9-km surface soil moisture"
+    },
+    "gpm_late": {
+      "short_name": "GPM_3IMERGDL",
+      "version": "07",
+      "purpose": "daily IMERG Late precipitation; use for recent period pending Final latency"
+    },
+    "gpm_final": {
+      "short_name": "GPM_3IMERGDF",
+      "version": "07",
+      "purpose": "daily IMERG Final precipitation; highest-quality retrospective product when released"
+    },
+    "modis": {
+      "short_name": "MOD13Q1",
+      "version": "061",
+      "purpose": "16-day 250-m NDVI/EVI vegetation condition"
+    },
+    "ecostress_lst": {
+      "short_name": "ECO_L2T_LSTE",
+      "version": "002",
+      "purpose": "irregular-observation 70-m land surface temperature"
+    },
+    "ecostress_et": {
+      "short_name": "ECO_L3T_JET",
+      "version": "002",
+      "purpose": "irregular-observation evapotranspiration"
+    },
+    "gedi": {
+      "short_name": "GEDI04_B",
+      "version": "002",
+      "purpose": "optional vegetation structure context, not a primary seasonal crop signal"
+    }
+  },
+  "status": "study-area configuration only; actual data downloads and validation must be run with user credentials"
+}

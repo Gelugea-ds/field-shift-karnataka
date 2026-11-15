@@ -1,0 +1,192 @@
+{
+  "notice": "Indicative prototype agronomy values only. Replace/validate with University of Agricultural Sciences, Karnataka package-of-practices, KVK guidance and local soil-test recommendations before farmer deployment.",
+  "crops": [
+    {
+      "name": "Ragi",
+      "scientific_name": "Eleusine coracana",
+      "water_need_mm_season": 450,
+      "temp_min_c": 18,
+      "temp_max_c": 32,
+      "ph_min": 5.0,
+      "ph_max": 7.5,
+      "season": [
+        "kharif"
+      ],
+      "legume": false,
+      "family": "Poaceae",
+      "drought_tolerance": 5
+    },
+    {
+      "name": "Maize",
+      "scientific_name": "Zea mays",
+      "water_need_mm_season": 500,
+      "temp_min_c": 18,
+      "temp_max_c": 32,
+      "ph_min": 5.5,
+      "ph_max": 7.5,
+      "season": [
+        "kharif",
+        "rabi"
+      ],
+      "legume": false,
+      "family": "Poaceae",
+      "drought_tolerance": 3
+    },
+    {
+      "name": "Jowar",
+      "scientific_name": "Sorghum bicolor",
+      "water_need_mm_season": 400,
+      "temp_min_c": 20,
+      "temp_max_c": 35,
+      "ph_min": 5.5,
+      "ph_max": 8.0,
+      "season": [
+        "kharif",
+        "rabi"
+      ],
+      "legume": false,
+      "family": "Poaceae",
+      "drought_tolerance": 5
+    },
+    {
+      "name": "Green gram",
+      "scientific_name": "Vigna radiata",
+      "water_need_mm_season": 300,
+      "temp_min_c": 20,
+      "temp_max_c": 35,
+      "ph_min": 6.0,
+      "ph_max": 7.5,
+      "season": [
+        "kharif",
+        "summer"
+      ],
+      "legume": true,
+      "family": "Fabaceae",
+      "drought_tolerance": 4
+    },
+    {
+      "name": "Black gram",
+      "scientific_name": "Vigna mungo",
+      "water_need_mm_season": 300,
+      "temp_min_c": 20,
+      "temp_max_c": 35,
+      "ph_min": 6.0,
+      "ph_max": 7.5,
+      "season": [
+        "kharif",
+        "rabi"
+      ],
+      "legume": true,
+      "family": "Fabaceae",
+      "drought_tolerance": 4
+    },
+    {
+      "name": "Chickpea",
+      "scientific_name": "Cicer arietinum",
+      "water_need_mm_season": 350,
+      "temp_min_c": 15,
+      "temp_max_c": 30,
+      "ph_min": 6.0,
+      "ph_max": 8.0,
+      "season": [
+        "rabi"
+      ],
+      "legume": true,
+      "family": "Fabaceae",
+      "drought_tolerance": 4
+    },
+    {
+      "name": "Groundnut",
+      "scientific_name": "Arachis hypogaea",
+      "water_need_mm_season": 500,
+      "temp_min_c": 20,
+      "temp_max_c": 32,
+      "ph_min": 5.5,
+      "ph_max": 7.0,
+      "season": [
+        "kharif",
+        "summer"
+      ],
+      "legume": true,
+      "family": "Fabaceae",
+      "drought_tolerance": 3
+    },
+    {
+      "name": "Soybean",
+      "scientific_name": "Glycine max",
+      "water_need_mm_season": 450,
+      "temp_min_c": 20,
+      "temp_max_c": 32,
+      "ph_min": 6.0,
+      "ph_max": 7.5,
+      "season": [
+        "kharif"
+      ],
+      "legume": true,
+      "family": "Fabaceae",
+      "drought_tolerance": 3
+    },
+    {
+      "name": "Cotton",
+      "scientific_name": "Gossypium hirsutum",
+      "water_need_mm_season": 700,
+      "temp_min_c": 21,
+      "temp_max_c": 35,
+      "ph_min": 5.5,
+      "ph_max": 8.0,
+      "season": [
+        "kharif"
+      ],
+      "legume": false,
+      "family": "Malvaceae",
+      "drought_tolerance": 3
+    },
+    {
+      "name": "Rice",
+      "scientific_name": "Oryza sativa",
+      "water_need_mm_season": 1200,
+      "temp_min_c": 20,
+      "temp_max_c": 35,
+      "ph_min": 5.0,
+      "ph_max": 7.0,
+      "season": [
+        "kharif",
+        "rabi"
+      ],
+      "legume": false,
+      "family": "Poaceae",
+      "drought_tolerance": 1
+    },
+    {
+      "name": "Sunflower",
+      "scientific_name": "Helianthus annuus",
+      "water_need_mm_season": 450,
+      "temp_min_c": 18,
+      "temp_max_c": 32,
+      "ph_min": 6.0,
+      "ph_max": 8.0,
+      "season": [
+        "rabi",
+        "summer"
+      ],
+      "legume": false,
+      "family": "Asteraceae",
+      "drought_tolerance": 4
+    },
+    {
+      "name": "Pigeon pea",
+      "scientific_name": "Cajanus cajan",
+      "water_need_mm_season": 600,
+      "temp_min_c": 18,
+      "temp_max_c": 35,
+      "ph_min": 5.5,
+      "ph_max": 7.5,
+      "season": [
+        "kharif"
+      ],
+      "legume": true,
+      "family": "Fabaceae",
+      "drought_tolerance": 5
+    }
+  ]
+}
