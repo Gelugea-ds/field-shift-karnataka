@@ -61,15 +61,23 @@ function sourceLabel(source) {
   return source || "UNAVAILABLE";
 }
 
-function latestObservation(result, field, fullCoverage = false) {
+function latestObservation(result, field, minimumCoverage = null) {
   return [...(result?.observations || [])].reverse().find(row =>
-    row[field] != null && (!fullCoverage || row.spatial_coverage_percentage === 100)
+    row[field] != null && (minimumCoverage == null || row.spatial_coverage_percentage >=
+      (minimumCoverage === true ? 100 : minimumCoverage))
   ) || null;
 }
 
+function latestReliableSmapObservation(result) {
+  return latestObservation(result, "soil_moisture_m3_m3",
+    result?.minimum_spatial_coverage_percentage ?? 80);
+}
+
 function hasLowSpatialCoverage(result, field) {
+  const minimumCoverage = result?.product === "MOD13Q1" ? 100 : result?.minimum_spatial_coverage_percentage ?? 80;
   return (result?.observations || []).some(row =>
-    row[field] != null && row.spatial_coverage_percentage !== 100
+    (row[field] != null || row.partial_sample_mean_m3_m3 != null) &&
+      (row.spatial_coverage_percentage ?? 0) < minimumCoverage
   );
 }
 
@@ -206,6 +214,7 @@ function App() {
   const [satelliteResults, setSatelliteResults] = useState({ modis: null, smap: null });
   const [satelliteLoading, setSatelliteLoading] = useState({ modis: true, smap: true });
   const [satelliteProcessing, setSatelliteProcessing] = useState({ modis: false, smap: false });
+  const [satelliteProgress, setSatelliteProgress] = useState({ modis: null, smap: null });
   const [satelliteErrors, setSatelliteErrors] = useState({ modis: "", smap: "" });
 
   const selected = districts.find(
@@ -246,6 +255,7 @@ function App() {
 
   useEffect(() => {
     let current = true;
+    setSatelliteProgress({ modis: null, smap: null });
     const load = async (kind) => {
       setSatelliteLoading(prev => ({ ...prev, [kind]: true }));
       setSatelliteErrors(prev => ({ ...prev, [kind]: "" }));
@@ -318,11 +328,13 @@ function App() {
     try {
       const accepted = await processSatelliteDistrict(kind, selectedName, dateStart, dateEnd);
       if (accepted.accepted) {
+        setSatelliteProgress(prev => ({ ...prev, [kind]: accepted.processing || { stage: "queued", message: "Processing request queued." } }));
         let finished = false;
         for (let attempt = 0; attempt < 1200; attempt += 1) {
           await new Promise(resolve => window.setTimeout(resolve, 1500));
           const status = await getSatelliteProcessStatus(kind, selectedName, dateStart, dateEnd);
-          if (["complete", "partial_success", "failed"].includes(status.stage)) {
+          setSatelliteProgress(prev => ({ ...prev, [kind]: status }));
+          if (["completed", "completed_with_gaps", "failed"].includes(status.stage)) {
             finished = true;
             break;
           }
@@ -643,7 +655,7 @@ function App() {
         <StatCard title="GPM period total" value={currentGpmResult?.data_status === "available" || currentGpmResult?.data_status === "cached" ? currentGpmResult.period_total_precipitation_mm ?? "Unavailable" : gpmDataLoading ? "Loading…" : "Unavailable"} unit="mm" icon={Droplets} color="blue" description={currentGpmResult ? `NASA GPM IMERG Final · ${dateStart} to ${dateEnd}` : "Existing processed GPM timeseries only"}/>
         <StatCard title="Mean air temperature" value={currentRecommendation?.features?.mean_temperature_c ?? (apiLoading ? "Loading…" : "Unavailable")} unit="°C" icon={Thermometer} color="orange" description="NASA POWER T2M · requested-period district grid-cell mean"/>
         <StatCard title="NDVI" value={latestObservation(currentSatellite("modis"), "ndvi", true)?.ndvi ?? (satelliteLoading.modis ? "Loading…" : hasLowSpatialCoverage(currentSatellite("modis"), "ndvi") ? "Insufficient coverage" : "Unavailable")} unit="" icon={Trees} color="green" description={latestObservation(currentSatellite("modis"), "ndvi", true) ? "MODIS MOD13Q1 V061 · composite " + latestObservation(currentSatellite("modis"), "ndvi", true).date + " · 100% spatial coverage" : "MODIS MOD13Q1 V061 · no full-coverage composite available"}/>
-        <StatCard title="Surface soil moisture" value={latestObservation(currentSatellite("smap"), "soil_moisture_m3_m3")?.soil_moisture_m3_m3 ?? (satelliteLoading.smap ? "Loading…" : "Unavailable")} unit="m³/m³" icon={Map} color="purple" description={latestObservation(currentSatellite("smap"), "soil_moisture_m3_m3") ? "SMAP SPL3SMP_E V006 · " + latestObservation(currentSatellite("smap"), "soil_moisture_m3_m3").date + " · " + (latestObservation(currentSatellite("smap"), "soil_moisture_m3_m3").spatial_coverage_percentage ?? "unknown") + "% spatial coverage · ~top 5 cm" : "SMAP SPL3SMP_E V006 · surface layer (~top 5 cm)"}/>
+        <StatCard title="Surface soil moisture" value={latestReliableSmapObservation(currentSatellite("smap"))?.soil_moisture_m3_m3 ?? (satelliteLoading.smap ? "Loading…" : hasLowSpatialCoverage(currentSatellite("smap"), "soil_moisture_m3_m3") ? "Insufficient coverage" : "Unavailable")} unit="m³/m³" icon={Map} color="purple" description={latestReliableSmapObservation(currentSatellite("smap")) ? "SMAP SPL3SMP_E V006 · " + latestReliableSmapObservation(currentSatellite("smap")).date + " · " + latestReliableSmapObservation(currentSatellite("smap")).spatial_coverage_percentage + "% spatial coverage · ~top 5 cm" : `SMAP SPL3SMP_E V006 · requires at least ${currentSatellite("smap")?.minimum_spatial_coverage_percentage ?? 80}% coverage · surface layer (~top 5 cm)`}/>
       </div>
 
       <section className="panel mt-5">
@@ -652,11 +664,13 @@ function App() {
             { kind: "smap", title: "Surface Soil Moisture — NASA SMAP", field: "soil_moisture_m3_m3", unit: "m³/m³", tip: "SMAP represents surface soil moisture (approximately the top 5 cm on average; effective depth varies), not root-zone moisture or total agricultural water availability." }].map(({ kind, title, field, unit, tip }) => {
               const result = currentSatellite(kind);
               const rows = result?.observations || [];
-              const validRows = rows.filter(row => row[field] != null);
-              const chartRows = kind === "modis" ? rows.map(row => ({...row,
-                ndvi: row.spatial_coverage_percentage === 100 ? row.ndvi : null})) : rows;
-              const lowCoverageRows = kind === "modis" ? rows.filter(row => row.ndvi != null &&
-                row.spatial_coverage_percentage !== 100) : [];
+              const minimumCoverage = kind === "modis" ? 100 : result?.minimum_spatial_coverage_percentage ?? 80;
+              const chartRows = rows.map(row => ({...row,
+                [field]: row.spatial_coverage_percentage >= minimumCoverage ? row[field] : null}));
+              const validRows = chartRows.filter(row => row[field] != null);
+              const lowCoverageRows = rows.filter(row =>
+                (row[field] != null || row.partial_sample_mean_m3_m3 != null) &&
+                (row.spatial_coverage_percentage ?? 0) < minimumCoverage);
               const isAvailable = result?.data_status === "available" || result?.data_status === "cached";
               const fromDate = Date.parse(dateStart);
               const toDate = Date.parse(dateEnd);
@@ -668,23 +682,33 @@ function App() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div><h3 className="font-semibold text-gray-900">{title}</h3><p className="mt-1 text-xs text-gray-500" title={tip}>{tip}</p></div>
                   <button type="button" className="primary-btn inline-flex items-center gap-2" onClick={() => requestSatelliteProcessing(kind)} disabled={satelliteProcessing[kind] || !dateStart || !dateEnd || dateEnd < dateStart}>
-                    <RefreshCw size={15} className={satelliteProcessing[kind] ? "animate-spin" : ""}/>{satelliteProcessing[kind] ? "Processing…" : "Fetch / refresh"}
+                    <RefreshCw size={15} className={satelliteProcessing[kind] ? "animate-spin" : ""}/>{satelliteProcessing[kind] ? "Processing…" : result?.partial_success || satelliteProgress[kind]?.stage === "failed" ? "Resume / retry" : "Fetch / refresh"}
                   </button>
                 </div>
                 {satelliteErrors[kind] && <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">{satelliteErrors[kind]}</p>}
+                {satelliteProgress[kind] && <div role="status" className="mt-3 rounded bg-blue-50 p-2 text-sm text-blue-900">
+                  <p className="font-medium">{satelliteProgress[kind].stage.replaceAll("_", " ")} · {(satelliteProgress[kind].phase || "").replaceAll("_", " ")}: {satelliteProgress[kind].message || "Processing NASA granules…"}</p>
+                  <p className="mt-1">Granules: {satelliteProgress[kind].granules_discovered ?? 0} discovered · {satelliteProgress[kind].files_downloaded ?? satelliteProgress[kind].granules_downloaded ?? 0} files downloaded · {satelliteProgress[kind].files_verified ?? ((satelliteProgress[kind].granules_cached ?? 0) + (satelliteProgress[kind].granules_downloaded ?? 0))} files verified · {satelliteProgress[kind].granules_processed ?? 0}/{satelliteProgress[kind].granules_required ?? satelliteProgress[kind].granules_discovered ?? 0} processed · {satelliteProgress[kind].granules_failed ?? 0} failed.</p>
+                  {result && <p>Valid district observations: {result.valid_observation_count ?? 0}/{result.requested_observation_count ?? 0}; spatial coverage is reported per date below.</p>}
+                  <p>Requested dates represented by granules: {satelliteProgress[kind].dates_with_granules ?? 0}/{satelliteProgress[kind].dates_required ?? 0}.</p>
+                  {satelliteProgress[kind].retrying_granule && <p className="mt-1">Retrying {satelliteProgress[kind].retrying_granule.granule} (attempt {satelliteProgress[kind].retrying_granule.attempt}; next retry in {satelliteProgress[kind].retrying_granule.retry_in_seconds}s).</p>}
+                  {satelliteProgress[kind].failed_granules?.length > 0 && <p className="mt-1">Failed granules: {satelliteProgress[kind].failed_granules.map(item => `${item.granule} — ${item.error}`).join("; ")}</p>}
+                </div>}
                 {!result && satelliteLoading[kind] && <p role="status" className="mt-3 text-sm text-gray-600">Checking cached NASA observations for {selected.name}…</p>}
                 {result && <>
                   <p className={`mt-3 text-xs font-semibold ${isAvailable ? "text-green-800" : "text-amber-800"}`}>{result.data_status === "cached" ? "CACHED NASA OBSERVATIONS" : isAvailable ? "NASA OBSERVATIONS PROCESSED" : "NASA OBSERVATIONS UNAVAILABLE"} · {result.product || (kind === "modis" ? "MOD13Q1" : "SPL3SMP_E")} V{result.version}</p>
+                  <p className="mt-1 text-xs text-gray-500">Requested range: {result.start_date} to {result.end_date}. Last processed: {result.processing_timestamp_utc || "not recorded"}. {satelliteProgress[kind]?.stage && `Processing status: ${satelliteProgress[kind].stage.replaceAll("_", " ")}.`}</p>
+                  <p className="mt-1 text-xs text-gray-500">Granules discovered: {result.granules_discovered ?? "not reported"} · files downloaded: {result.files_downloaded ?? result.granules_downloaded ?? "not reported"} · files verified: {result.files_verified ?? result.granules_cached ?? "not reported"} · granules processed: {result.granules_processed ?? "not reported"} · failed: {result.granules_failed ?? 0} · valid district observations: {result.valid_observation_count ?? 0}/{result.requested_observation_count ?? 0}.</p>
                   {isAvailable ? <>
                     <p className="mt-2 text-sm text-gray-700">{kind === "modis" && lowCoverageRows.length > 0 ? <>District-wide NDVI: <strong>Insufficient coverage</strong></> : <>District mean: <strong>{result.district_mean ?? "Unavailable"} {unit}</strong></>} · {result.valid_observation_count}/{result.requested_observation_count} valid observations · {result.coverage_percentage}% temporal coverage</p>
                     <p className="mt-1 text-xs text-gray-500">Spatial coverage is per-observation valid pixels / district pixels. Product resolution: {result.spatial_resolution}. Provider: {result.provider}. Processed: {result.processing_timestamp_utc || "not recorded"}.</p>
                     {outOfRangeComposites.length > 0 && <p className="mt-2 rounded bg-blue-50 p-2 text-sm text-blue-900">MOD13Q1 uses 16-day composites. Composite start date(s) {outOfRangeComposites.map(row => row.date).join(", ")} fall outside the selected range, while their composite windows overlap it. Dates shown are the actual product observation dates.</p>}
-                    {lowCoverageRows.length > 0 && <p className="mt-2 rounded bg-amber-50 p-2 text-sm text-amber-900">Insufficient spatial coverage: {lowCoverageRows.map(row => `${row.date} (${row.spatial_coverage_percentage ?? "unknown"}%)`).join(", ")}. These values are not presented as district-wide measurements and are omitted from the chart.</p>}
+                    {lowCoverageRows.length > 0 && <p className="mt-2 rounded bg-amber-50 p-2 text-sm text-amber-900">Insufficient spatial coverage: {lowCoverageRows.map(row => `${row.date} (${row.spatial_coverage_percentage ?? "unknown"}%; minimum ${minimumCoverage}%)`).join(", ")}. These samples are unavailable as district-wide measurements and are omitted from the chart.</p>}
                     {result.partial_success && <p className="mt-2 rounded bg-amber-50 p-2 text-sm text-amber-900">Incomplete temporal or spatial coverage. {result.missing_observation_dates?.length ? `Missing dates remain unavailable: ${result.missing_observation_dates.join(", ")}.` : "Some district pixels did not have valid product-quality observations."}</p>}
-                    {rows.length > 0 && <div className="mt-3 max-h-52 overflow-auto"><div className="overflow-x-auto"><table className="w-full min-w-[34rem] text-left text-xs"><thead><tr className="border-b text-gray-500"><th className="py-2">{kind === "modis" ? "Composite observation date" : "Observation date"}</th><th className="py-2">Measurement ({unit})</th><th className="py-2">Valid pixels</th><th className="py-2">Spatial coverage</th><th className="py-2">Quality status</th></tr></thead><tbody>{rows.slice(-12).reverse().map(row => <tr key={row.date} className="border-b border-gray-100"><td className="py-2">{row.date}</td><td className="py-2">{kind === "modis" && row.spatial_coverage_percentage !== 100 ? "Insufficient coverage" : row[field] ?? "Unavailable"}</td><td className="py-2">{row.valid_pixel_count ?? 0}{row.district_pixel_count ? `/${row.district_pixel_count}` : ""}</td><td className="py-2">{row.spatial_coverage_percentage == null ? "Unavailable" : `${row.spatial_coverage_percentage}%`}</td><td className="py-2">{row[field] == null ? "No observation" : kind === "modis" && row.spatial_coverage_percentage !== 100 ? "Insufficient spatial coverage" : "Quality screened"}</td></tr>)}</tbody></table></div></div>}
+                    {rows.length > 0 && <div className="mt-3 max-h-52 overflow-auto"><div className="overflow-x-auto"><table className="w-full min-w-[34rem] text-left text-xs"><thead><tr className="border-b text-gray-500"><th className="py-2">{kind === "modis" ? "Composite observation date" : "Observation date"}</th><th className="py-2">Measurement ({unit})</th><th className="py-2">Valid pixels</th><th className="py-2">Spatial coverage</th><th className="py-2">Quality status</th></tr></thead><tbody>{rows.slice(-12).reverse().map(row => <tr key={row.date} className="border-b border-gray-100"><td className="py-2">{row.date}</td><td className="py-2">{row.spatial_coverage_percentage < minimumCoverage ? "Insufficient coverage" : row[field] ?? "Unavailable"}</td><td className="py-2">{row.valid_pixel_count ?? 0}{row.district_pixel_count ? `/${row.district_pixel_count}` : ""}</td><td className="py-2">{row.spatial_coverage_percentage == null ? "Unavailable" : `${row.spatial_coverage_percentage}%`}</td><td className="py-2">{row.spatial_coverage_percentage < minimumCoverage ? `Insufficient spatial coverage (<${minimumCoverage}%)` : row[field] == null ? "No observation" : "Quality screened"}</td></tr>)}</tbody></table></div></div>}
                     {validRows.length > 0 && <Suspense fallback={<p className="mt-3 text-xs text-gray-500">Loading observation chart…</p>}><SatelliteIndexCharts observations={chartRows} field={field} label={unit} color={kind === "modis" ? "#15803d" : "#7c3aed"}/></Suspense>}
                     <p className="mt-2 text-xs text-gray-500">Quality filtering: {result.quality_filtering} · Source status: {result.source_status || result.cache_status}.</p>
-                  </> : <><p className="mt-2 text-sm text-gray-600">{result.unavailable_reason || result.data_status_reason || "No quality-screened observations are available for this date range."}</p>{result.missing_observation_dates?.length > 0 && <p className="mt-2 text-sm text-amber-900">Missing/unavailable dates: {result.missing_observation_dates.join(", ")}. They are not zero measurements.</p>}{rows.length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[30rem] text-left text-xs"><thead><tr className="border-b text-gray-500"><th className="py-2">Observation date</th><th className="py-2">Measurement ({unit})</th><th className="py-2">Spatial coverage</th><th className="py-2">Status</th></tr></thead><tbody>{rows.map(row => <tr key={row.date} className="border-b border-gray-100"><td className="py-2">{row.date}</td><td className="py-2">{row[field] ?? "Unavailable"}</td><td className="py-2">{row.spatial_coverage_percentage == null ? "Unavailable" : `${row.spatial_coverage_percentage}%`}</td><td className="py-2">{row[field] == null ? "Missing observation" : "Quality screened"}</td></tr>)}</tbody></table></div>}</>}
+                  </> : <><p className="mt-2 text-sm text-gray-600">{result.unavailable_reason || result.data_status_reason || "No quality-screened observations are available for this date range."}</p>{result.insufficient_coverage_dates?.length > 0 && <p className="mt-2 text-sm text-amber-900">Insufficient spatial coverage for district values on: {result.insufficient_coverage_dates.join(", ")}.</p>}{result.missing_observation_dates?.length > 0 && <p className="mt-2 text-sm text-amber-900">Missing/unavailable dates: {result.missing_observation_dates.join(", ")}. They are not zero measurements.</p>}{rows.length > 0 && <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[30rem] text-left text-xs"><thead><tr className="border-b text-gray-500"><th className="py-2">Observation date</th><th className="py-2">Measurement ({unit})</th><th className="py-2">Spatial coverage</th><th className="py-2">Status</th></tr></thead><tbody>{rows.map(row => <tr key={row.date} className="border-b border-gray-100"><td className="py-2">{row.date}</td><td className="py-2">{row.coverage_status === "insufficient_spatial_coverage" || row.coverage_status === "no_district_pixels" ? "Insufficient coverage" : row[field] ?? "Unavailable"}</td><td className="py-2">{row.spatial_coverage_percentage == null ? "Unavailable" : `${row.spatial_coverage_percentage}%`}</td><td className="py-2">{row.coverage_status === "insufficient_spatial_coverage" || row.coverage_status === "no_district_pixels" ? `Insufficient spatial coverage (<${minimumCoverage}%)` : row[field] == null ? "Missing observation" : "Quality screened"}</td></tr>)}</tbody></table></div>}</>}
                 </>}
               </div>;
             })}

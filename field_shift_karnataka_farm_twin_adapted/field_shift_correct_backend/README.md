@@ -10,7 +10,7 @@ Field Shift is an existing React/Vite + FastAPI prototype for Karnataka farm dec
 | KSRSAC/K-GIS district boundary GeoJSON | Bundled, transformed EPSG:32643 to EPSG:4326; 31 names and valid non-overlapping polygons; served locally. NIC admin2024 is the live network fallback, with successful results cached 30 days. | Full district polygons, including Vijayanagara |
 | SMAP SPL3SMP_E.006 | CMR/download/QA processing code present; no granules or processed raster bundled | Unavailable unless SMAP_RASTER is set |
 | GPM IMERG Final GPM_3IMERGDF.07 | CMR discovery + NASA Harmony/HOSS bbox/variable subsetting, daily product validation, district-area statistics, summary cache, and district/timeseries API implemented; no verified downloaded granules in this workspace | Unavailable until backend Earthdata token or username/password is configured and `POST /satellite/gpm/process` retrieves and processes spatial subsets. No Early/Late fallback. |
-| MODIS MOD13Q1.061 | Discovery/download and NDVI QA processing code present; no granules/raster bundled | Unavailable unless MODIS_NDVI_RASTER is set |
+| MODIS MOD13Q1.061 | AppEEARS district/date/layer subset, native-grid validation, strict QA processing, and Earthdata full-tile fallback implemented | Retrieval starts only after an explicit POST; it uses AppEEARS credentials when available, then Earthdata credentials or token for fallback |
 | ECOSTRESS LST/ET | Discovery/download and QA processing code present; no granules/raster bundled | Unavailable unless raster paths are set |
 | GAEZ | Crop-specific raster sampling hooks; no validated crop layers bundled | Unavailable until individual crop layers are configured |
 
@@ -28,7 +28,7 @@ API docs: http://127.0.0.1:8000/docs. /recommendations/district accepts district
 
 ## Configuration and Earthdata
 
-Copy .env.example to .env. Never commit credentials. For NASA Earthdata downloads, set `EARTHDATA_TOKEN` (preferred when you have an Earthdata Login token), or set `EARTHDATA_USERNAME` and `EARTHDATA_PASSWORD`. The `earthaccess` environment strategy is used with persistence disabled; interactive login is disabled and secrets are not logged or sent to React. NASA documents CMR plus the earthaccess Python package as supported Earthdata Cloud access. The implementation downloads required daily granules through earthaccess and clips them locally; a 0.1-degree global daily granule is about 12 MB, so multi-month windows require meaningful download space and time.
+Copy .env.example to .env. Never commit credentials. For NASA Earthdata downloads, set `EARTHDATA_TOKEN` (preferred when you have an Earthdata Login token), or set `EARTHDATA_USERNAME` and `EARTHDATA_PASSWORD`. MOD13Q1 AppEEARS retrieval uses the optional `APPEEARS_USERNAME` and `APPEEARS_PASSWORD`; if omitted, it uses the Earthdata username and password above. Tokens and passwords stay backend-only and are never logged or sent to React. The `earthaccess` environment strategy is used with persistence disabled for CMR/full-granule fallback; interactive login is disabled.
 
 Optional:
 
@@ -101,6 +101,22 @@ Mocked tests cover POWER retry/cache, NIC retry and successful-boundary disk fal
 ## District MODIS NDVI and SMAP soil moisture API
 
 MODIS/SMAP retrieval is separate from GPM and NASA POWER. `GET` endpoints read a previously processed local summary and never start a download. Start retrieval explicitly with `POST`; FastAPI queues that work in a background task. Earthdata credentials stay in the backend environment (`EARTHDATA_TOKEN` or `EARTHDATA_USERNAME` + `EARTHDATA_PASSWORD`).
+
+## Satellite transfer characteristics
+
+| Product | Original granule size observed in this workspace | Server-side options | Current backend transfer |
+| --- | ---: | --- | --- |
+| GPM IMERG Final daily V07 | About 31–33 MB per global daily NetCDF granule in the local archive | Harmony spatial bbox, dates, and variable selection; Earthdata Cloud | Tries Harmony subsets for missing dates and selected variables, then falls back to original granules if the request fails; exact district polygon and scientific processing remain local. |
+| SMAP SPL3SMP_E V006 | About 699 MB per global daily HDF5 granule in the local archive | NSIDC lists spatial, temporal, and parameter subsetting plus GeoTIFF reformatting through Harmony; Earthdata Cloud | Still downloads complete daily granules. The existing downloader's Range support only resumes interrupted transfers and does not spatially subset. |
+| MODIS MOD13Q1 V061 | About 162–170 MB per global tile granule in the local archive | AppEEARS area/date/layer subsetting with native MODIS projection; Earthdata/CMR fallback | Requests selected district geometry, relevant composite dates, and NDVI plus both QA layers; validates data and grid before the shared local processing. |
+
+The SMAP cache entries already present are preserved. No stored original granules are removed automatically.
+
+MOD13Q1 V061 retrieval now first requests only the selected Karnataka district geometry, overlapping composite dates, and the AppEEARS layers `_250m_16_days_NDVI`, `_250m_16_days_VI_Quality`, and `_250m_16_days_pixel_reliability`, using native projection. The existing MODIS quality screen, scale factor, pixel-center district mask, and summary calculation are shared by subset and full-tile inputs. Missing layers, authentication or network errors, and CRS, fill, resolution, grid, or data validation failures trigger the existing Earthdata/CMR full-tile fallback. Retrieval method, source, dates, layers, transfer bytes, elapsed retrieval time, and fallback reason are included in the additive summary provenance fields. MODIS summary and checkpoint keys use a new processing version; old summaries and checkpoints remain on disk and are not deleted or reused as new-version results.
+
+The controlled 2025-09-14 Mysuru comparison found exact in-district raw pixel values for all three layers and identical district counts, QA counts, and NDVI mean. That validates this product/date/district case only; other dates, districts, and AppEEARS operational conditions are not established by that single comparison.
+
+GPM's 2025-09-20 to 2025-09-26 comparison found that the subset and matching original files have identical precipitation and `precipitation_cnt` values at every shared grid coordinate. The prior 0.359 mm difference came from rasterizing against a global affine transform whose float32 coordinate rounding accumulated across the longitude axis, changing the center-in-polygon mask from 52 to 50 cells. GPM statistics now crop coordinate axes to the district bounds before building the affine transform. Reprocessing the same seven files with that local transform gives 17.912 mm from both source forms. The processing-version cache key was advanced; old summaries remain preserved but will not be reused as current-version results.
 
 ```text
 GET  /satellite/indices/status

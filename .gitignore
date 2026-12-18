@@ -1,0 +1,48 @@
+# Python
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+*.py[cod]
+
+# Node
+node_modules/
+dist/
+build/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Temporary and cache
+.tmp/
+.cache/
+cache/
+*.log
+
+# NASA downloaded data
+datasets/
+data/
+*.h5
+*.hdf
+*.hdf5
+*.nc
+*.nc4
+*.grib
+*.grb
+*.part
+
+# Nested temporary repository
+/field-shift-karnataka/
+
+# Local test raster
+modis_ndvi_test.tif
+
+# Generated frontend builds
+**/dist/
+**/build/
+
+# Local satellite test rasters
+**/modis_ndvi_test.tif

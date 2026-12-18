@@ -34,6 +34,24 @@ def test_gpm_district_area_weighted_spatial_mean_and_missing_coverage():
     assert stats["missing_data_percentage"] == pytest.approx(25.0, abs=0.02)
 
 
+def test_gpm_global_float32_grid_matches_local_subset_mask():
+    lat = np.arange(-89.95, 90.0, 0.1, dtype=np.float32).astype("float64")
+    lon = np.arange(-179.95, 180.0, 0.1, dtype=np.float32).astype("float64")
+    geometry = box(75.91, 11.74, 77.13, 12.65)
+    row = np.arange(lat.size, dtype="int32")[:, None]
+    col = np.arange(lon.size, dtype="int32")[None, :]
+    values = ((row * 7 + col * 13) % 100).astype("float32")
+    half_x = np.median(np.diff(lon)) / 2 + 1e-6
+    half_y = np.median(np.diff(lat)) / 2 + 1e-6
+    x = np.flatnonzero((lon >= geometry.bounds[0] - half_x) & (lon <= geometry.bounds[2] + half_x))
+    y = np.flatnonzero((lat >= geometry.bounds[1] - half_y) & (lat <= geometry.bounds[3] + half_y))
+    full = gpm.district_day_statistics(values, lat, lon, geometry)
+    subset = gpm.district_day_statistics(values[np.ix_(y, x)], lat[y], lon[x], geometry)
+    assert full["district_pixel_count"] == subset["district_pixel_count"]
+    assert full["valid_pixel_count"] == subset["valid_pixel_count"]
+    assert full["mean_precipitation_mm_day"] == subset["mean_precipitation_mm_day"]
+
+
 def test_gpm_date_range_validation():
     assert gpm._validate_range("2025-06-01", "2025-06-02") == (date(2025, 6, 1), date(2025, 6, 2))
     with pytest.raises(ValueError, match="on or after"):
@@ -196,7 +214,7 @@ def test_gpm_harmony_spatial_subset_request_is_variable_and_bbox_limited(monkeyp
     assert ids == ["G123-GES_DISC"] and job == "job-123"
     assert captured["request"]["variables"] == ["precipitation", "precipitation_cnt"]
     assert captured["request"]["spatial"] == (75, 14, 76, 15)
-    assert captured["request"]["service_id"] == "sds/HOSS-geographic"
+    assert "service_id" not in captured["request"]
     assert captured["request"]["format"] == "application/netcdf"
     assert captured["client"]["download_timeout"] == (10, 90)
 
@@ -205,7 +223,7 @@ def test_gpm_concept_id_uses_actual_earthaccess_metadata_shape():
     assert gpm._granule_id({"meta": {"concept-id": "G123-GES_DISC"}}) == "G123-GES_DISC"
 
 
-def test_gpm_end_to_end_mocked_original_granule_data_processing_and_cache(monkeypatch, tmp_path):
+def test_gpm_end_to_end_mocked_harmony_subset_processing_and_cache(monkeypatch, tmp_path):
     import xarray as xr
     from types import SimpleNamespace
     granule = SimpleNamespace(concept_id="G-TEST", data_links=lambda: ["https://example/GPM.20250601.nc4"])
@@ -220,12 +238,14 @@ def test_gpm_end_to_end_mocked_original_granule_data_processing_and_cache(monkey
     monkeypatch.setattr(gpm, "authenticate", lambda: True)
     monkeypatch.setattr(gpm, "search_product", lambda *args: [granule])
     monkeypatch.setattr(gpm, "collection_capabilities", lambda: {"status": "available"})
-    monkeypatch.setattr(gpm, "download_granules", lambda *args: [path])
+    monkeypatch.setattr(gpm, "_download_spatial_subsets", lambda *args: ([path], ["G-TEST"], "job-test"))
     result = gpm.process_district("Gadag", "2025-06-01", "2025-06-01", box(75, 14.9, 75.2, 15.1))
     assert result["data_status"] == "available", result.get("unavailable_reason")
     assert result["period_total_precipitation_mm"] == pytest.approx(5)
     assert result["valid_observation_days"] == 1
-    assert result["provenance"]["retrieval_method"].startswith("original full granule")
+    assert result["provenance"]["retrieval_method"].startswith("NASA Harmony")
+    assert result["provenance"]["granule_ids"] == ["G-TEST"]
+    assert result["provenance"]["harmony_job_id"] == "job-test"
     cached = gpm.process_district("Gadag", "2025-06-01", "2025-06-01", box(75, 14.9, 75.2, 15.1))
     assert cached["data_status"] == "cached"
 
@@ -245,7 +265,7 @@ def test_gpm_capability_lookup_reports_supported_operations(monkeypatch):
     assert capabilities["formats"] == ["application/netcdf"]
 
 
-def test_gpm_original_granule_batch_download_process_and_partial_success(monkeypatch, tmp_path):
+def test_gpm_full_granule_fallback_when_harmony_fails_and_partial_success(monkeypatch, tmp_path):
     import xarray as xr
     from types import SimpleNamespace
     granule = SimpleNamespace(concept_id="G-REALISTIC", data_links=lambda: ["https://example/GPM.20250601.nc4"])
@@ -260,6 +280,9 @@ def test_gpm_original_granule_batch_download_process_and_partial_success(monkeyp
     monkeypatch.setattr(gpm, "authenticate", lambda: True)
     monkeypatch.setattr(gpm, "collection_capabilities", lambda: {"status": "available", "bbox": True})
     monkeypatch.setattr(gpm, "search_product", lambda *args: [granule] if args[3][0] <= "2025-06-01" <= args[3][1] else [])
+    def fail_subset(*_args):
+        raise RuntimeError("Harmony service unavailable")
+    monkeypatch.setattr(gpm, "_download_spatial_subsets", fail_subset)
     monkeypatch.setattr(gpm, "download_granules", lambda *args: [path])
     monkeypatch.setenv("FIELD_SHIFT_GPM_BATCH_DAYS", "7")
     result = gpm.process_district("Gadag", "2025-06-01", "2025-06-02", box(75, 14.9, 75.2, 15.1))
@@ -269,7 +292,8 @@ def test_gpm_original_granule_batch_download_process_and_partial_success(monkeyp
     assert result["missing_observation_dates"] == ["2025-06-02"]
     assert result["observations"][0]["mean_precipitation_mm_day"] == pytest.approx(4.0)
     assert result["processing"]["granules_downloaded"] == 1
-    assert result["provenance"]["retrieval_method"].startswith("original full granule")
+    assert result["provenance"]["retrieval_method"].startswith("Harmony subset with original-granule fallback")
+    assert len(result["provenance"]["harmony_fallback_batches"]) == 1
 
 
 def test_gpm_diagnostic_redacts_earthdata_secrets(monkeypatch):

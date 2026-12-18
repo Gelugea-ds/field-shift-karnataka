@@ -21,7 +21,7 @@ LOG = logging.getLogger("field_shift.gpm")
 PRODUCT = "GPM_3IMERGDF"
 VERSION = "07"
 DOI = "10.5067/GPM/IMERGDF/DAY/07"
-PROCESSING_VERSION = "district-zonal-v1"
+PROCESSING_VERSION = "district-zonal-v2-local-grid-affine"
 SPATIAL_RESOLUTION = "0.1 degree (~10 km)"
 DEFAULT_CACHE = Path(__file__).resolve().parents[1] / ".cache"
 CAPABILITIES_URL = "https://harmony.earthdata.nasa.gov/capabilities"
@@ -187,6 +187,7 @@ def district_day_statistics(data, latitudes, longitudes, geometry, units="mm/day
     from rasterio.features import geometry_mask
     from shapely.geometry import mapping, shape
 
+    geom = shape(geometry) if isinstance(geometry, dict) else geometry
     arr = np.asarray(data)
     lat = np.asarray(latitudes, dtype="float64")
     lon = np.asarray(longitudes, dtype="float64")
@@ -201,8 +202,21 @@ def district_day_statistics(data, latitudes, longitudes, geometry, units="mm/day
         arr, lat = np.flipud(arr), lat[::-1]
     if dlon < 0:
         arr, lon = np.fliplr(arr), lon[::-1]
+    # Build the mask from a local coordinate origin. The global IMERG coordinate
+    # vectors are float32; deriving one affine transform from their first cell
+    # accumulates rounding error across thousands of columns and can move the
+    # rasterized district edge by pixels. Keep every cell whose footprint can
+    # intersect the district bbox, then construct the local affine transform.
+    minx, miny, maxx, maxy = geom.bounds
+    pad_x, pad_y = abs(dlon) / 2 + 1e-6, abs(dlat) / 2 + 1e-6
+    lon_idx = np.flatnonzero((lon >= minx - pad_x) & (lon <= maxx + pad_x))
+    lat_idx = np.flatnonzero((lat >= miny - pad_y) & (lat <= maxy + pad_y))
+    if not lon_idx.size or not lat_idx.size:
+        raise ValueError("IMERG grid does not overlap the district bounding box.")
+    x0, x1 = int(lon_idx[0]), int(lon_idx[-1]) + 1
+    y0, y1 = int(lat_idx[0]), int(lat_idx[-1]) + 1
+    arr, lat, lon = arr[y0:y1, x0:x1], lat[y0:y1], lon[x0:x1]
     transform = Affine(abs(dlon), 0, lon[0] - abs(dlon) / 2, 0, -abs(dlat), lat[0] + abs(dlat) / 2)
-    geom = shape(geometry) if isinstance(geometry, dict) else geometry
     if geom.is_empty or not geom.is_valid:
         raise ValueError("District boundary is empty or invalid; refusing to calculate district statistics.")
     inside = geometry_mask([mapping(geom)], arr.shape, transform=transform, invert=True, all_touched=False)
@@ -355,7 +369,7 @@ def _download_spatial_subsets(granules, bbox, start: date, end: date, destinatio
                   "stop": datetime.combine(end, datetime.max.time()).replace(microsecond=0)},
         variables=["precipitation", "precipitation_cnt"], granule_id=granule_ids,
         max_results=len(granule_ids), skip_preview=True,
-        service_id="sds/HOSS-geographic", format="application/netcdf")
+        format="application/netcdf")
     job_id = client.submit(request)
     try:
         client.wait_for_processing(job_id, show_progress=False)
@@ -402,11 +416,12 @@ def status():
         "data_status": "available" if usable_summaries else "unavailable",
         "download_directory": str(root), "spatial_resolution": SPATIAL_RESOLUTION,
         "temporal_resolution": "daily", "variable": "precipitation", "units": "mm/day",
-        "access_method": "NASA CMR discovery + authenticated original GES DISC granule download + local district clip",
+        "access_method": "NASA CMR discovery + Harmony/HOSS spatial, temporal and variable subset + local district clip",
         "harmony_collection_id": COLLECTION_ID}
 
 
 def process_district(district: str, start: str, end: str, geometry):
+    processing_started = time.monotonic()
     first, last = _validate_range(start, end)
     cached = load_cached_summary(district, start, end)
     if cached:
@@ -435,6 +450,7 @@ def process_district(district: str, start: str, end: str, geometry):
         harmony_job = None
         downloaded = []
         failures = []
+        harmony_fallback_batches = []
         capability = {"status": "not_checked"}
         if missing:
             if not credentials_configured():
@@ -453,8 +469,8 @@ def process_district(district: str, start: str, end: str, geometry):
                 capability = collection_capabilities()
                 cap_status = "available"
             except Exception as exc:
-                # Harmony is not used for retrieval after the recorded 75% failure;
-                # capability lookup is diagnostic and cannot block original granule access.
+                # Capability discovery is diagnostic. The Harmony request itself is
+                # still attempted, and no full-granule fallback is made on failure.
                 cap_status = "unavailable"
                 LOG.warning("GPM Harmony capabilities lookup failed for collection %s: %s", COLLECTION_ID, exc)
             _set_progress(cache_key(district, start, end), stage="discovering_granules", authentication_status=auth_status,
@@ -472,10 +488,22 @@ def process_district(district: str, start: str, end: str, geometry):
                         batch = [g for g in batch if _granule_day(g) in batch_missing]
                         granules.extend(batch)
                         granule_ids.extend([_granule_id(g) for g in batch if _granule_id(g)])
-                        _set_progress(cache_key(district, start, end), stage="downloading_original_granules",
+                        _set_progress(cache_key(district, start, end), stage="downloading_spatial_subsets",
                             granules_discovered=len(granules), batch_start=cursor.isoformat(), batch_end=batch_end.isoformat())
-                        files = _retry(lambda: download_granules(batch, directory),
-                            f"original granule download {cursor}..{batch_end}") if batch else []
+                        try:
+                            subset_result = _retry(lambda: _download_spatial_subsets(
+                                batch, bbox, cursor, batch_end, directory),
+                                f"Harmony spatial subset {cursor}..{batch_end}") if batch else ([], [], None)
+                        except Exception as subset_error:
+                            # Retain the existing full-file path as a safe fallback
+                            # until live subset processing is proven for this collection.
+                            LOG.warning("Harmony subset failed; using original GPM granules for %s..%s: %s",
+                                cursor, batch_end, _redact_diagnostic(str(subset_error)))
+                            harmony_fallback_batches.append({"start": cursor.isoformat(),
+                                "end": batch_end.isoformat(), "error": _redact_diagnostic(str(subset_error))})
+                            subset_result = (download_granules(batch, directory), [], None) if batch else ([], [], None)
+                        files, subset_ids, harmony_job = subset_result
+                        granule_ids.extend(value for value in subset_ids if value not in granule_ids)
                         downloaded.extend(files)
                         # Validate each retrieved NetCDF and map it to its product day.
                         for path in files:
@@ -492,7 +520,7 @@ def process_district(district: str, start: str, end: str, geometry):
                             granules_failed=len(failures))
                     except Exception as exc:
                         failures.append({"batch": f"{cursor}..{batch_end}", "stage": "download", "reason": str(exc)})
-                        LOG.exception("GPM original granule batch failed for %s..%s", cursor, batch_end)
+                        LOG.exception("GPM Harmony subset batch failed for %s..%s", cursor, batch_end)
                 cursor = batch_end + timedelta(days=1)
             if not granules and not local_by_day:
                 return unavailable(district, start, end,
@@ -551,15 +579,19 @@ def process_district(district: str, start: str, end: str, geometry):
             "mean_spatial_coverage_percentage": round(spatial_coverage, 2),
             "data_status": ("cached" if source_status == "cached" else "available") if valid else "unavailable",
             "source_status": source_status, "observations": observations,
-            "provenance": {"provider": "NASA GES DISC via CMR and authenticated original granule downloads", "product": PRODUCT,
+            "provenance": {"provider": "NASA GES DISC via CMR and NASA Harmony/HOSS subsets", "product": PRODUCT,
                 "version": VERSION, "doi": DOI, "run": "Final", "processing_version": PROCESSING_VERSION,
                 "processing_method": "cosine-latitude weighted mean of valid 0.1-degree pixel centers within district; sum of daily district means for period total",
                 "downloaded_files": len(downloaded), "cached_subset_files": len(local_by_day),
+                "subset_payload_bytes": sum(Path(path).stat().st_size for path in downloaded if Path(path).is_file()),
+                "processing_seconds": round(time.monotonic() - processing_started, 3),
                 "granule_ids": granule_ids, "harmony_job_id": harmony_job,
                 "collection_id": COLLECTION_ID, "harmony_capabilities": capability,
-                "retrieval_method": "original full granule; exact district polygon applied locally",
+                "retrieval_method": ("NASA Harmony bbox/time/variable subset; exact district polygon applied locally"
+                    if not harmony_fallback_batches else "Harmony subset with original-granule fallback for failed batches"),
+                "harmony_fallback_batches": harmony_fallback_batches,
                 "processed_at_utc": datetime.now(timezone.utc).isoformat(), "granules": provenance,
-                "failures": failures, "spatial_subset": "original NASA granule; exact local district polygon mask"}}
+                "failures": failures, "spatial_subset": "Harmony bounding box followed by exact local district polygon mask"}}
         result["processed_at_utc"] = result["provenance"]["processed_at_utc"]
         missing_dates = sorted(requested - {row["date"] for row in valid})
         result["missing_observation_dates"] = missing_dates

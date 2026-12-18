@@ -771,7 +771,9 @@ def satellite_index_metadata(kind: str):
                  "https://nsidc.org/sites/default/files/documents/user-guide/spl3smp_e-v006-userguide.pdf"],
     }
     return {**metadata, "references": references[kind],
-        "access_method": "Earthdata authentication + CMR granule discovery + local district quality-screening and extraction"}
+        "access_method": ("AppEEARS MOD13Q1 area/date/layer subset with native-grid validation and CMR/Earthdata full-tile fallback"
+            if kind == "modis" else
+            "Earthdata authentication + CMR granule discovery + local district quality-screening and extraction")}
 
 
 @app.get("/satellite/{kind}/process-status")
@@ -801,7 +803,7 @@ def satellite_index_process(background_tasks: BackgroundTasks, kind: str, distri
         raise HTTPException(404, "Supported products are modis and smap.")
     name, geometry = _satellite_index_request(kind, district, start_date, end_date)
     cached = satellite_index_service.load_summary(kind, name, start_date, end_date)
-    if cached.get("data_status") == "cached":
+    if cached.get("data_status") == "cached" and not cached.get("partial_success"):
         return cached
     if not satellite_index_service.queue_processing(kind, name, start_date, end_date):
         return JSONResponse(status_code=202, content={"accepted": True, "already_running": True,
