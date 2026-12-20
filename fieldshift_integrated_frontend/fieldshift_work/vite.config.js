@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import cesium from 'vite-plugin-cesium'
 
 export default defineConfig({
+  base: '/field-shift-karnataka/',
   plugins: [cesium({ rebuildCesium: true }), react(), tailwindcss()],
   server: {
     proxy: {
