@@ -120,12 +120,37 @@ function App() {
   const [replayKey, setReplayKey] = useState(0);
   const [earthImageryStatus, setEarthImageryStatus] = useState("loading");
   const [imageryMeta, setImageryMeta] = useState({
+    tier: "global",
+    altitudeMeters: 22500000,
+    activeSourceId: "bluemarble",
+    activeSourceName: "NASA Blue Marble",
+    activeFullName: "NASA GIBS Blue Marble Next Generation",
+    activeResolution: "~500 m native (levels 0–8)",
+    activeDate: "Static seasonal composite",
+    activeLicense: "NASA Earthdata Open Data (Public Domain)",
+    activeCredit: "NASA EOSDIS GIBS · Blue Marble Next Generation",
+    activeStatus: "loading",
+    pendingTiles: 0,
+    fallbackNote: "",
+    arcgisConfigured: false,
+    arcgisStatus: "not_configured",
+    regionalStatus: "standby",
+    regionalYear: 2025,
+    dailyState: "idle",
+    dailyDate: "",
+    dailyName: "",
+    dailyIsArchive: false,
+    dailyError: "",
+    sceneState: "idle",
+    sceneMeta: null,
+    sceneError: "",
     baseSource: "NASA GIBS Blue Marble Next Generation",
-    activeLayer: "bluemarble",
+    activeLayer: "auto",
     modisDate: "",
     modisState: "idle",
   });
-  const [overlayLayer, setOverlayLayer] = useState("bluemarble");
+  const [overlayLayer, setOverlayLayer] = useState("auto");
+  const [agriOverlay, setAgriOverlay] = useState("none");
 
   const earthSceneRef = useRef(null);
   const headerRef = useRef(null);
@@ -435,6 +460,15 @@ function App() {
 
   const selectDistrict = name => {
     const resolved = canonicalDistrict(name);
+    if (resolved === selectedName) {
+      setDistrictCardOpen(true);
+      if (showIntro) {
+        startIntoDashboard();
+      } else {
+        earthSceneRef.current?.focusDistrict(resolved);
+      }
+      return;
+    }
     invalidateRecommendations();
     setSelectedName(resolved);
     setGpmDataLoading(true);
@@ -489,6 +523,42 @@ function App() {
     } finally {
       if (requestId === recommendationRequestId.current) setApiLoading(false);
     }
+  };
+
+  const agriOverlayData = useMemo(() => {
+    const modisData = satelliteResults.modis?.district === selectedName
+      && satelliteResults.modis.start_date === dateStart
+      && satelliteResults.modis.end_date === dateEnd
+      ? satelliteResults.modis
+      : null;
+    const smapData = satelliteResults.smap?.district === selectedName
+      && satelliteResults.smap.start_date === dateStart
+      && satelliteResults.smap.end_date === dateEnd
+      ? satelliteResults.smap
+      : null;
+    const gpmData = gpmResult?.district === selectedName
+      && gpmResult.start_date === dateStart
+      && gpmResult.end_date === dateEnd
+      && (gpmResult.data_status === "available" || gpmResult.data_status === "cached")
+      ? gpmResult
+      : null;
+    const latestModis = latestObservation(modisData, "ndvi", true);
+    const latestSmap = latestReliableSmapObservation(smapData);
+    return {
+      district: selectedName,
+      ndvi: latestModis?.ndvi ?? null,
+      ndviDate: latestModis?.date || "",
+      soilMoisture: latestSmap?.soil_moisture_m3_m3 ?? null,
+      smapDate: latestSmap?.date || "",
+      precipMm: gpmData?.period_total_precipitation_mm ?? null,
+    };
+  }, [satelliteResults, gpmResult, selectedName, dateStart, dateEnd]);
+
+  const formatAltitude = meters => {
+    if (!Number.isFinite(meters)) return "—";
+    if (meters >= 1_000_000) return `${(meters / 1000).toLocaleString(undefined, { maximumFractionDigits: 0 })} km`;
+    if (meters >= 1000) return `${Math.round(meters / 1000)} km`;
+    return `${Math.round(meters)} m`;
   };
 
   const isMapHudPage = activePage === "Overview" || activePage === "District Explorer";
@@ -635,27 +705,118 @@ function App() {
             </div>
 
             <div className="dock-section-label">
-              <strong style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <Layers size={10} /> Imagery Layer
+              <strong style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap" }}>
+                <Layers size={10} /> Basemap
               </strong>
-              <span>{imageryMeta.modisState === "loading" ? "LOADING…" : imageryMeta.activeLayer === "modis" ? "MODIS" : "BLUE MARBLE"}</span>
+              <span style={{ whiteSpace: "nowrap" }}>
+                {imageryMeta.pendingTiles > 0
+                  ? `LOADING ${imageryMeta.pendingTiles}`
+                  : `${(imageryMeta.tier || "global").toUpperCase()} · ${formatAltitude(imageryMeta.altitudeMeters)}`}
+              </span>
             </div>
-            <div className="layer-toggle" role="group" aria-label="Satellite imagery layer">
+            <div className="layer-toggle layer-toggle-quad" role="group" aria-label="Satellite imagery basemap mode">
+              <button
+                type="button"
+                className={overlayLayer === "auto" ? "is-active" : ""}
+                onClick={() => setOverlayLayer("auto")}
+                title="Automatic altitude-based switching: Blue Marble → Sentinel-2 10m → ArcGIS (if configured)"
+              >
+                Auto
+              </button>
+              <button
+                type="button"
+                className={overlayLayer === "sentinel2_scene" ? "is-active" : ""}
+                onClick={() => setOverlayLayer("sentinel2_scene")}
+                title="Overlay latest low-cloud Sentinel-2 L2A scene (10 m native) from Planetary Computer STAC"
+              >
+                S2 Scene
+              </button>
               <button
                 type="button"
                 className={overlayLayer === "bluemarble" ? "is-active" : ""}
                 onClick={() => setOverlayLayer("bluemarble")}
+                title="NASA GIBS Blue Marble Next Generation (~500 m static composite)"
               >
                 Blue Marble
               </button>
               <button
                 type="button"
-                className={overlayLayer === "modis" ? "is-active" : ""}
-                onClick={() => setOverlayLayer("modis")}
+                className={overlayLayer === "daily_swath" ? "is-active" : ""}
+                onClick={() => setOverlayLayer("daily_swath")}
+                title="Daily coarse swath overlay (VIIRS NOAA-20 375 m / MODIS Terra 250 m archive) — NOT a high-res basemap"
               >
-                MODIS Daily
+                Swath
               </button>
             </div>
+            <div className="imagery-meta-card" aria-live="polite">
+              <div className="imagery-meta-row">
+                <strong>{imageryMeta.activeSourceName}</strong>
+                <span className={`imagery-pill status-${imageryMeta.activeStatus || "loading"}`}>
+                  {overlayLayer === "sentinel2_scene" && imageryMeta.sceneState === "loading"
+                    ? "SEARCHING"
+                    : overlayLayer === "daily_swath" && imageryMeta.dailyState === "loading"
+                      ? "CHECKING"
+                      : (imageryMeta.activeStatus || "loading").toUpperCase()}
+                </span>
+              </div>
+              <p>{imageryMeta.activeDate} · {imageryMeta.activeResolution}</p>
+              {imageryMeta.fallbackNote && (
+                <p className="imagery-meta-note">{imageryMeta.fallbackNote}</p>
+              )}
+            </div>
+
+            <div className="dock-section-label">
+              <strong style={{ whiteSpace: "nowrap" }}>Agri Overlays</strong>
+              <span style={{ whiteSpace: "nowrap" }}>{agriOverlay === "none" ? "OFF" : agriOverlay.replace("_", " ").toUpperCase()}</span>
+            </div>
+            <div className="layer-toggle layer-toggle-quad" role="group" aria-label="Agricultural data overlay">
+              <button
+                type="button"
+                className={agriOverlay === "none" ? "is-active" : ""}
+                onClick={() => setAgriOverlay("none")}
+              >
+                None
+              </button>
+              <button
+                type="button"
+                className={agriOverlay === "modis_ndvi" ? "is-active" : ""}
+                onClick={() => setAgriOverlay("modis_ndvi")}
+                title="Color district using real loaded MODIS MOD13Q1 NDVI"
+              >
+                NDVI
+              </button>
+              <button
+                type="button"
+                className={agriOverlay === "smap_moisture" ? "is-active" : ""}
+                onClick={() => setAgriOverlay("smap_moisture")}
+                title="Color district using real loaded SMAP SPL3SMP_E surface soil moisture"
+              >
+                SMAP
+              </button>
+              <button
+                type="button"
+                className={agriOverlay === "gpm_precip" ? "is-active" : ""}
+                onClick={() => setAgriOverlay("gpm_precip")}
+                title="Color district using real loaded GPM IMERG Final precipitation total"
+              >
+                GPM
+              </button>
+            </div>
+            {agriOverlay !== "none" && (
+              <p className="imagery-overlay-note">
+                {agriOverlay === "modis_ndvi"
+                  ? agriOverlayData.ndvi != null
+                    ? `${selected.name} NDVI ${agriOverlayData.ndvi.toFixed(3)} (${agriOverlayData.ndviDate}) · other districts unloaded`
+                    : `No full-coverage MODIS NDVI loaded for ${selected.name}.`
+                  : agriOverlay === "smap_moisture"
+                    ? agriOverlayData.soilMoisture != null
+                      ? `${selected.name} SMAP ${agriOverlayData.soilMoisture.toFixed(3)} m³/m³ (${agriOverlayData.smapDate}) · other districts unloaded`
+                      : `No qualified SMAP observation loaded for ${selected.name}.`
+                    : agriOverlayData.precipMm != null
+                      ? `${selected.name} GPM ${Number(agriOverlayData.precipMm).toFixed(1)} mm (${dateStart} to ${dateEnd})`
+                      : `No GPM summary loaded for ${selected.name}.`}
+              </p>
+            )}
 
             <div className="dock-section-label">
               <strong>Observation Window</strong>
@@ -921,14 +1082,12 @@ function App() {
                 WINDOW {dateStart} — {dateEnd}
               </span>
               <span className="dock-bottom-sep" />
-              <span className="dock-bottom-badge">
-                {imageryMeta.activeLayer === "modis" && imageryMeta.modisDate
-                  ? `MODIS TRUE COLOR · ${imageryMeta.modisDate}`
-                  : imageryMeta.baseSource.toUpperCase()}
+              <span className="dock-bottom-badge" title={`${imageryMeta.activeFullName} · ${imageryMeta.activeLicense}`}>
+                {imageryMeta.activeSourceName.toUpperCase()} · {imageryMeta.activeDate}
               </span>
               <span className="dock-bottom-sep" />
               <span className="dock-bottom-sources">
-                {sourceLabel(geoData?.source)} · NASA POWER · GPM IMERG V07 · MODIS MOD13Q1 · SMAP SPL3SMP_E
+                {imageryMeta.activeResolution} · {sourceLabel(geoData?.source)} · POWER · GPM · MOD13Q1 · SMAP
               </span>
             </div>
 
@@ -1495,6 +1654,8 @@ function App() {
             onImageryStatus={setEarthImageryStatus}
             onImageryMeta={setImageryMeta}
             overlayLayer={overlayLayer}
+            agriOverlay={agriOverlay}
+            agriOverlayData={agriOverlayData}
             onComplete={finishIntro}
             reducedMotion={reducedMotion}
             geoData={geoData}
