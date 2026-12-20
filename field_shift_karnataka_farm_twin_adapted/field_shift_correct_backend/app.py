@@ -27,8 +27,8 @@ load_dotenv()
 logger = logging.getLogger("field_shift")
 app = FastAPI(title="Field Shift - Karnataka Crop Rotation API", version="2.0.0")
 app.add_middleware(GZipMiddleware,minimum_size=1000)
-cors_origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if origin.strip()]
-app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_methods=["GET", "POST"], allow_headers=["Content-Type", "Accept"])
+cors_origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "https://gelugea-ds.github.io,http://localhost:5173,http://127.0.0.1:5173").split(",") if origin.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_methods=["*"], allow_headers=["*"])
 ROOT=Path(__file__).resolve().parent
 LOCAL_DISTRICT_BOUNDARIES=ROOT/"data/karnataka_districts.geojson"
 PRODUCTS=json.loads((ROOT/"data/earthdata_products.json").read_text())["products"]
