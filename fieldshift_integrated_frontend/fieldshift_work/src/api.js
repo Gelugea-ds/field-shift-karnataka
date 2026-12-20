@@ -1,4 +1,6 @@
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
+const DEFAULT_PROD_API_BASE = "https://field-shift-karnataka.onrender.com";
+const rawApiBase = import.meta.env.VITE_API_BASE_URL?.trim();
+const API_BASE = (rawApiBase || (import.meta.env.DEV ? "/api" : DEFAULT_PROD_API_BASE)).replace(/\/+$/, "");
 const REQUEST_TIMEOUT_MS = Number(import.meta.env.VITE_API_TIMEOUT_MS || 120000);
 
 export async function apiRequest(path, options = {}) {
@@ -13,14 +15,17 @@ export async function apiRequest(path, options = {}) {
     });
     const body = await response.json().catch(() => null);
     if (!response.ok) {
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        throw new Error("The Field Shift API is waking up or temporarily unavailable (Render cold start). Please retry in a moment.");
+      }
       const detail = typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`;
       throw new Error(detail);
     }
     if (body == null) throw new Error("The API returned an empty or invalid response.");
     return body;
   } catch (error) {
-    if (error.name === "AbortError") throw new Error("The request timed out. District climate sampling can take a while; try again.", { cause: error });
-    if (error instanceof TypeError) throw new Error("Cannot reach the Field Shift API. Check that the backend is running.", { cause: error });
+    if (error.name === "AbortError") throw new Error("The request timed out. The backend may be waking up from a cold start or sampling climate data; please try again.", { cause: error });
+    if (error instanceof TypeError) throw new Error("Cannot reach the Field Shift API. If hosted on Render, it may be waking up or CORS may not allow this origin yet.", { cause: error });
     throw error;
   } finally {
     clearTimeout(timer);
