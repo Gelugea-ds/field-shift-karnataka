@@ -1,5 +1,11 @@
 {
-  "_comment": "Populate from the actual FAO/IIASA GAEZ v5 download metadata for each crop-specific layer. A raster alone is not enough to identify suitability semantics.",
+  "_comment": "GAEZ is provided by FAO/IIASA, not NASA. Fill crop entries only from the actual selected portal layer metadata; never infer crop scenarios, units, or suitability classes.",
+  "_provider": "Food and Agriculture Organization of the United Nations (FAO) and International Institute for Applied Systems Analysis (IIASA)",
+  "_version": "GAEZ v5",
+  "_portal": "https://gaez.fao.org/",
+  "_catalogue": "https://data.fao.org/catalog/dataset/gaez-v5-master-config",
+  "_default_spatial_resolution": "Selected maps at 30 arc-seconds (~1 km at the equator); other GAEZ layers may be 5 arc-minutes (~10 km). Confirm the specific layer.",
+  "_default_temporal_context": "Layer-specific: 2020 baseline, historical AgERA5 periods 1981-2000 / 2001-2020, or CMIP6 future scenarios. Not daily 2026 observations.",
   "Ragi": {},
   "Maize": {},
   "Jowar": {},

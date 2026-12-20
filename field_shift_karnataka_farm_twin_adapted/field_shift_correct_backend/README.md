@@ -8,11 +8,12 @@ Field Shift is an existing React/Vite + FastAPI prototype for Karnataka farm dec
 |---|---|---|
 | NASA POWER Daily API | Live point/district-grid queries; 3 attempts; 12-hour successful-response disk cache | Temperature, corrected precipitation, humidity, wind and solar, with period and live/cached status |
 | KSRSAC/K-GIS district boundary GeoJSON | Bundled, transformed EPSG:32643 to EPSG:4326; 31 names and valid non-overlapping polygons; served locally. NIC admin2024 is the live network fallback, with successful results cached 30 days. | Full district polygons, including Vijayanagara |
-| SMAP SPL3SMP_E.006 | CMR/download/QA processing code present; no granules or processed raster bundled | Unavailable unless SMAP_RASTER is set |
-| GPM IMERG Final GPM_3IMERGDF.07 | CMR discovery + NASA Harmony/HOSS bbox/variable subsetting, daily product validation, district-area statistics, summary cache, and district/timeseries API implemented; downloaded granules and a verified local Mysuru summary are present | Unavailable until backend Earthdata token or username/password is configured and `POST /satellite/gpm/process` retrieves and processes spatial subsets. No Early/Late fallback. |
-| MODIS MOD13Q1.061 | AppEEARS district/date/layer subset, native-grid validation, strict QA processing, and Earthdata full-tile fallback implemented | Retrieval starts only after an explicit POST; it uses AppEEARS credentials when available, then Earthdata credentials or token for fallback |
-| ECOSTRESS LST/ET | Discovery/download and QA processing code present; no granules/raster bundled | Unavailable unless raster paths are set |
-| GAEZ | Crop-specific raster sampling hooks; no validated crop layers bundled | Unavailable until individual crop layers are configured |
+| SMAP SPL3SMP_E.006 | CMR + NASA Harmony/HOSS spatial, temporal and variable subsets with QA processing | Explicit district process request; surface soil moisture (top ~5 cm average), not root-zone |
+| GPM IMERG Final GPM_3IMERGDF.07 | CMR run-availability endpoint distinguishes Early/Late/Final; no 2026 Final granules in audit | Final is unavailable for the study period; Early/Late are separate products. |
+| MODIS MOD13Q1.061 | AppEEARS district/date/layer subset, native-grid validation, strict QA processing, resumable task IDs | Retrieval starts only after an explicit POST; a failed subset is left missing instead of expanding to a broad tile download |
+| ECOSTRESS LST/ET V002 | Selective CMR/COG retrieval, QA and district clipping; irregular dates | Explicit process request; observed overpasses only |
+| GAEZ v5 | FAO/IIASA crop-specific raster hooks and metadata validation; no configured layers | Requires a selected crop/scenario layer |
+| SRTMGL1 V003 | NASA CMR HGT ZIP selection and clipped district DEM workflow | Explicit process request; Earthdata authentication required |
 
 NASA POWER live access and Earthdata authentication passed the live verification check. The local workspace contains a verified GPM Mysuru summary for 2025-09-20 through 2025-09-26 from seven downloaded Final Run granules; its API reports cached data. MODIS and SMAP also have some local processed summaries, while coverage varies by district and date. A mocked test is not a live NASA test, and local caches are not bundled source data.
 
@@ -28,7 +29,7 @@ API docs: http://127.0.0.1:8000/docs. /recommendations/district accepts district
 
 ## Configuration and Earthdata
 
-Copy .env.example to .env. Never commit credentials. For NASA Earthdata downloads, set `EARTHDATA_TOKEN` (preferred when you have an Earthdata Login token), or set `EARTHDATA_USERNAME` and `EARTHDATA_PASSWORD`. MOD13Q1 AppEEARS retrieval uses the optional `APPEEARS_USERNAME` and `APPEEARS_PASSWORD`; if omitted, it uses the Earthdata username and password above. Tokens and passwords stay backend-only and are never logged or sent to React. The `earthaccess` environment strategy is used with persistence disabled for CMR/full-granule fallback; interactive login is disabled.
+Copy .env.example to .env. Never commit credentials. For NASA Earthdata downloads, set `EARTHDATA_TOKEN` (preferred when you have an Earthdata Login token), or set `EARTHDATA_USERNAME` and `EARTHDATA_PASSWORD`. MOD13Q1 AppEEARS retrieval uses the optional `APPEEARS_USERNAME` and `APPEEARS_PASSWORD`; if omitted, it uses the Earthdata username and password above. Tokens and passwords stay backend-only and are never logged or sent to React. The `earthaccess` environment strategy is used with persistence disabled for authenticated spatial-subset workflows; interactive login is disabled.
 
 Optional:
 
@@ -106,14 +107,15 @@ MODIS/SMAP retrieval is separate from GPM and NASA POWER. `GET` endpoints read a
 
 | Product | Original granule size observed in this workspace | Server-side options | Current backend transfer |
 | --- | ---: | --- | --- |
-| GPM IMERG Final daily V07 | About 31–33 MB per global daily NetCDF granule in the local archive | Harmony spatial bbox, dates, and variable selection; Earthdata Cloud | Tries Harmony subsets for missing dates and selected variables, then falls back to original granules if the request fails; exact district polygon and scientific processing remain local. |
-| SMAP SPL3SMP_E V006 | About 699 MB per global daily HDF5 granule in the local archive | NSIDC lists spatial, temporal, and parameter subsetting plus GeoTIFF reformatting through Harmony; Earthdata Cloud | Still downloads complete daily granules. The existing downloader's Range support only resumes interrupted transfers and does not spatially subset. |
-| MODIS MOD13Q1 V061 | About 162–170 MB per global tile granule in the local archive | AppEEARS area/date/layer subsetting with native MODIS projection; Earthdata/CMR fallback | Requests selected district geometry, relevant composite dates, and NDVI plus both QA layers; validates data and grid before the shared local processing. |
+| GPM IMERG Final daily V07 | About 31-33 MB per global daily NetCDF granule in the local archive | Harmony spatial bbox, dates and variable selection; Earthdata Cloud | Final stays distinct; Early/Late are never substituted. |
+| SMAP SPL3SMP_E V006 | About 699 MB per global daily HDF5 granule in the old archive | NSIDC Harmony spatial, temporal and parameter subsetting | New district workflow downloads only requested subsets; no full-granule fallback. |
+| MODIS MOD13Q1 V061 | About 162-170 MB per global tile granule in the old archive | AppEEARS area/date/layer subset with native MODIS projection | Requests selected district geometry, composite dates, NDVI and both QA layers. |
+| SRTMGL1 V003 | HGT ZIPs on 1-degree tile grid | CMR bbox, authenticated NASA DAAC download | Fetches intersecting tiles only, validates them and clips the district DEM. |
+| ECOSTRESS LST/ET V002 | ~70 m tiled COGs, irregular observation dates | CMR bbox/date discovery, selected COG variables | Downloads only selected granule layers; QA then district clipping. LST tiled COG is float Kelvin and converted to Celsius; ET unit comes from source metadata. |
 
 The SMAP cache entries already present are preserved. No stored original granules are removed automatically.
 
-MOD13Q1 V061 retrieval now first requests only the selected Karnataka district geometry, overlapping composite dates, and the AppEEARS layers `_250m_16_days_NDVI`, `_250m_16_days_VI_Quality`, and `_250m_16_days_pixel_reliability`, using native projection. The existing MODIS quality screen, scale factor, pixel-center district mask, and summary calculation are shared by subset and full-tile inputs. Missing layers, authentication or network errors, and CRS, fill, resolution, grid, or data validation failures trigger the existing Earthdata/CMR full-tile fallback. Retrieval method, source, dates, layers, transfer bytes, elapsed retrieval time, and fallback reason are included in the additive summary provenance fields. MODIS summary and checkpoint keys use a new processing version; old summaries and checkpoints remain on disk and are not deleted or reused as new-version results.
-
+MOD13Q1 requests selected Karnataka geometry, composite dates and NDVI plus both QA layers in native projection. It validates fills and the shared pixel lattice. AppEEARS task IDs resume after worker timeouts to avoid duplicate submissions. Failed subsets remain missing; the workflow does not expand them to a broad tile download. HDF4 conversion for existing tiles needs HDF4-enabled GDAL (`FIELD_SHIFT_GDALINFO`, `FIELD_SHIFT_GDAL_TRANSLATE`, or OSGeo4W); this machine currently lacks `gdalinfo.exe`.
 The controlled 2025-09-14 Mysuru comparison found exact in-district raw pixel values for all three layers and identical district counts, QA counts, and NDVI mean. That validates this product/date/district case only; other dates, districts, and AppEEARS operational conditions are not established by that single comparison.
 
 GPM's 2025-09-20 to 2025-09-26 comparison found that the subset and matching original files have identical precipitation and `precipitation_cnt` values at every shared grid coordinate. The prior 0.359 mm difference came from rasterizing against a global affine transform whose float32 coordinate rounding accumulated across the longitude axis, changing the center-in-polygon mask from 52 to 50 cells. GPM statistics now crop coordinate axes to the district bounds before building the affine transform. Reprocessing the same seven files with that local transform gives 17.912 mm from both source forms. The processing-version cache key was advanced; old summaries remain preserved but will not be reused as current-version results.
@@ -135,3 +137,20 @@ Only product-quality-screened pixels are summarized. MODIS uses the shared stric
 - Karnataka KSRSAC/K-GIS district boundaries and terms: https://kgis.ksrsac.in/kgis/downloads.aspx
 - Survey of India vector catalog: https://www.surveyofindia.gov.in/UserFiles/files/Vector%20Data%20Catalog%202025%281%29.pdf
 - Karnataka crop parameters: not sourced/validated in this prototype; consult UAS/KVK package-of-practices and field soil tests before use.
+
+## Selective acquisition operations
+
+All new acquisitions use `FIELD_SHIFT_CACHE_DIR` (default `.cache`). GET routes read cache only; processing POST routes start retrieval. The GPM availability route only queries CMR.
+
+```text
+GET  /satellite/gpm/runs/availability?west=74&south=11.5&east=78.6&north=18.5&start=2026-06-01&end=2026-10-31
+POST /satellite/ecostress/{lst|et}/district/{district}/process?start_date=2026-06-01&end_date=2026-10-31&max_granules=40
+GET  /satellite/ecostress/{lst|et}/district/{district}/timeseries?start_date=2026-06-01&end_date=2026-10-31
+POST /satellite/srtm/district/{district}/process
+```
+
+ECOSTRESS and SRTM require `EARTHDATA_TOKEN` or `EARTHDATA_USERNAME` plus `EARTHDATA_PASSWORD`. MODIS AppEEARS prefers `APPEEARS_USERNAME` and `APPEEARS_PASSWORD`. SMAP and GPM Harmony use Earthdata credentials. NASA POWER needs no Earthdata login. GAEZ is FAO/IIASA data; select a crop and scenario before adding a layer.
+
+Inspect cache sizes with `python scripts/cache_manager.py inspect`. `python scripts/cache_manager.py cleanup-incomplete` is a dry run unless `--confirm` is supplied; it only targets `.part`, `.part.zip`, `partial_*`, or `.partial.` transfer files. No automatic cleanup runs during processing. GET routes do not retrieve deleted data; retrieval requires an explicit process request.
+
+For one district, `python scripts/acquire_srtm_district.py --district Dharwad` runs SRTM using the same Earthdata credentials and cache rules.

@@ -108,7 +108,8 @@ def acquire_power(points,start,end,district):
     return {"sample_points":len(points),"daily_rows":len(rows),"csv":str(path)}
 
 def acquire_earthdata(poly,start,end,district,product_keys):
-    authenticate()
+    subset_only={"smap","gpm","gpm_early","gpm_late","modis","ecostress_lst","ecostress_et","srtm"}
+    if any(key not in subset_only for key in product_keys): authenticate()
     bbox=poly.bounds
     registry=json.loads((DATA/"earthdata_products.json").read_text())["products"]
     results={}
@@ -124,6 +125,10 @@ def acquire_earthdata(poly,start,end,district,product_keys):
         meta=OUT/f"{district.lower().replace(' ','_')}_{key}_granules.json"
         meta.write_text(json.dumps(compact,indent=2),encoding="utf-8")
         folder=ROOT/"downloads"/district.lower().replace(" ","_")/key
+        if key in {"smap","gpm","gpm_early","gpm_late","modis","ecostress_lst","ecostress_et","srtm"}:
+            results[key]={"granules_found":len(granules),"downloaded_files":0,
+                          "status":"spatial_subset_required","metadata":str(meta)}
+            continue
         saved=download_granules(granules,folder) if granules else []
         results[key]={"granules_found":len(granules),"downloaded_files":len(saved),
                       "metadata":str(meta),"download_dir":str(folder)}

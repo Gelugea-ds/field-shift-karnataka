@@ -38,9 +38,17 @@ def test_district_recommendation_route_with_mocked_external_sources(monkeypatch)
     assert "gaez_suitability_by_crop:Maize" not in maize["features_used"]
     assert data["rainfall_evidence"]["data_status"]=="unavailable"
     assert data["rainfall_evidence"]["recommendation_influenced"] is False
-    # With no matching GPM summary, the established NASA POWER water score remains.
     assert ragi["rainfall_source_used"]=="NASA POWER"
     assert "gpm_seasonal_rainfall_mm" not in ragi["features_used"]
+
+
+def test_full_granule_download_route_rejects_products_with_subset_workflows():
+    client=TestClient(app_module.app)
+    response=client.post("/earthdata/smap/download",params={
+        "west":74.0,"south":11.5,"east":78.6,"north":18.5,
+        "start":"2026-06-01","end":"2026-06-07"})
+    assert response.status_code==409
+    assert "spatial-subset workflow" in response.json()["detail"]
 
 
 def _mocked_district_recommendation(monkeypatch, cached_gpm):

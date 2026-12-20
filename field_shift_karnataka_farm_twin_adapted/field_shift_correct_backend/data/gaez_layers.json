@@ -1,5 +1,8 @@
 {
-  "_comment": "Add one file path per crop only after downloading and validating the matching FAO/IIASA GAEZ crop-specific layer. Do not point every crop to the same raster.",
+  "_comment": "FAO/IIASA GAEZ v5 is not a NASA product. Add a cropped local GeoTIFF per crop only after selecting the exact v5 layer/scenario and recording its metadata in gaez_metadata.json.",
+  "_provider": "FAO and IIASA",
+  "_version": "GAEZ v5",
+  "_portal": "https://gaez.fao.org/",
   "Ragi": "",
   "Maize": "",
   "Jowar": "",

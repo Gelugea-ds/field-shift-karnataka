@@ -7,7 +7,7 @@ config=ROOT/"data/gaez_layers.json"
 layers=json.loads(config.read_text(encoding="utf-8"))
 manifest_path=ROOT/"data/gaez_metadata.json"
 manifest=json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
-required=["gaez_version","crop","land_utilization_type","water_regime","input_level",
+required=["provider","gaez_version","crop","land_utilization_type","water_regime","input_level",
           "climate_period_or_scenario","units","source_url"]
 report={}
 for crop,path in layers.items():

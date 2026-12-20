@@ -15,7 +15,7 @@ import numpy as np
 
 from nasa.earthdata import authenticate, search_product
 from nasa.cmr import search_collections
-from nasa.earthdata import download_granules, _is_valid_gpm_file
+from nasa.earthdata import _is_valid_gpm_file
 
 LOG = logging.getLogger("field_shift.gpm")
 PRODUCT = "GPM_3IMERGDF"
@@ -106,6 +106,11 @@ def cache_root() -> Path:
 
 
 def download_root() -> Path:
+    return cache_root() / "granules"
+
+
+def legacy_download_root() -> Path:
+    """Read-only discovery of files written before GPM used the shared cache."""
     return Path(os.getenv("FIELD_SHIFT_DOWNLOAD_DIR") or Path(__file__).resolve().parents[1] / "downloads") / "gpm_3imergdf_v07"
 
 
@@ -399,7 +404,10 @@ def _download_spatial_subsets(granules, bbox, start: date, end: date, destinatio
 
 def status():
     root = download_root()
-    granules = list(root.rglob("*.nc4")) + list(root.rglob("*.nc")) if root.exists() else []
+    granules = []
+    for location in dict.fromkeys((root, legacy_download_root())):
+        if location.exists():
+            granules.extend(list(location.rglob("*.nc4")) + list(location.rglob("*.nc")))
     cache_dir = cache_root()
     summaries = list(cache_dir.glob("*/summary.json")) if cache_dir.exists() else []
     usable_summaries = 0
@@ -436,7 +444,11 @@ def process_district(district: str, start: str, end: str, geometry):
         directory.mkdir(parents=True, exist_ok=True)
         requested = { (first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1) }
         local_by_day = {}
-        for candidate in list(directory.glob("*.nc4")) + list(directory.glob("*.nc")):
+        legacy_directory = legacy_download_root() / _district_slug(district)
+        candidates = list(directory.glob("*.nc4")) + list(directory.glob("*.nc"))
+        if legacy_directory.exists():
+            candidates += list(legacy_directory.glob("*.nc4")) + list(legacy_directory.glob("*.nc"))
+        for candidate in candidates:
             if not _is_valid_gpm_file(candidate):
                 continue
             found = re.search(r"3IMERG\.(\d{8})", candidate.name)
@@ -450,7 +462,7 @@ def process_district(district: str, start: str, end: str, geometry):
         harmony_job = None
         downloaded = []
         failures = []
-        harmony_fallback_batches = []
+        harmony_subset_failures = []
         capability = {"status": "not_checked"}
         if missing:
             if not credentials_configured():
@@ -495,13 +507,12 @@ def process_district(district: str, start: str, end: str, geometry):
                                 batch, bbox, cursor, batch_end, directory),
                                 f"Harmony spatial subset {cursor}..{batch_end}") if batch else ([], [], None)
                         except Exception as subset_error:
-                            # Retain the existing full-file path as a safe fallback
-                            # until live subset processing is proven for this collection.
-                            LOG.warning("Harmony subset failed; using original GPM granules for %s..%s: %s",
+                            # A failed subset must not silently expand to global files.
+                            LOG.warning("Harmony subset failed; no full GPM granules will be downloaded for %s..%s: %s",
                                 cursor, batch_end, _redact_diagnostic(str(subset_error)))
-                            harmony_fallback_batches.append({"start": cursor.isoformat(),
+                            harmony_subset_failures.append({"start": cursor.isoformat(),
                                 "end": batch_end.isoformat(), "error": _redact_diagnostic(str(subset_error))})
-                            subset_result = (download_granules(batch, directory), [], None) if batch else ([], [], None)
+                            subset_result = ([], [], None)
                         files, subset_ids, harmony_job = subset_result
                         granule_ids.extend(value for value in subset_ids if value not in granule_ids)
                         downloaded.extend(files)
@@ -527,7 +538,11 @@ def process_district(district: str, start: str, end: str, geometry):
                     "NASA CMR returned no GPM IMERG Final V07 granules for this date range. Final Run has a multi-month latency; no Early/Late substitution was made.")
         paths = list(dict.fromkeys([*local_by_day.values(), *downloaded]))
         if not paths:
-            return unavailable(district, start, end, "NASA GPM subset service returned no files for the requested dates.")
+            detail = "; ".join(item.get("error", "Harmony subset failed") for item in harmony_subset_failures)
+            reason = "NASA GPM spatial subset service returned no files; full global granules were not downloaded."
+            if detail:
+                reason += " " + detail
+            return unavailable(district, start, end, reason)
         observations = []
         provenance = []
         for path in paths:
@@ -587,9 +602,8 @@ def process_district(district: str, start: str, end: str, geometry):
                 "processing_seconds": round(time.monotonic() - processing_started, 3),
                 "granule_ids": granule_ids, "harmony_job_id": harmony_job,
                 "collection_id": COLLECTION_ID, "harmony_capabilities": capability,
-                "retrieval_method": ("NASA Harmony bbox/time/variable subset; exact district polygon applied locally"
-                    if not harmony_fallback_batches else "Harmony subset with original-granule fallback for failed batches"),
-                "harmony_fallback_batches": harmony_fallback_batches,
+                "retrieval_method": "NASA Harmony bbox/time/variable subset only; exact district polygon applied locally",
+                "harmony_subset_failures": harmony_subset_failures,
                 "processed_at_utc": datetime.now(timezone.utc).isoformat(), "granules": provenance,
                 "failures": failures, "spatial_subset": "Harmony bounding box followed by exact local district polygon mask"}}
         result["processed_at_utc"] = result["provenance"]["processed_at_utc"]
@@ -643,7 +657,7 @@ def unavailable(district: str, start: str, end: str, reason: str):
             "granules_processed": progress.get("granules_processed", 0),
             "granules_failed": progress.get("granules_failed", 0), "stage": progress.get("stage", "unavailable")},
         "unavailable_reason": reason, "observations": [], "provenance": {
-            "provider": "NASA GES DISC via CMR and authenticated original granule downloads", "processing_version": PROCESSING_VERSION,
+            "provider": "NASA GES DISC via CMR and authenticated NASA Harmony/HOSS spatial subsets", "processing_version": PROCESSING_VERSION,
             "processed_at_utc": datetime.now(timezone.utc).isoformat()}}
 
 

@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 import numpy as np
 
 from nasa.earthdata import authenticate, search_product
+from nasa.cmr import search_granules
 
 LOG = logging.getLogger("field_shift.satellite_indices")
 PRODUCTS = {
@@ -42,7 +43,7 @@ DOWNLOAD_WORKERS = 4
 DOWNLOAD_MAX_ATTEMPTS = 4
 DOWNLOAD_CONNECT_TIMEOUT_SECONDS = 20
 DOWNLOAD_READ_TIMEOUT_SECONDS = 120
-PROCESSOR_CACHE_VERSION = "satellite-indices-v4-smap-pass-union"
+PROCESSOR_CACHE_VERSION = "satellite-indices-v5-smap-harmony-spatial-subset"
 MODIS_PROCESSOR_CACHE_VERSION = "satellite-indices-v4-appeears-subset"
 DEFAULT_SMAP_MIN_SPATIAL_COVERAGE_PERCENTAGE = 80.0
 APPEEARS_API = "https://appeears.earthdatacloud.nasa.gov/api/"
@@ -73,7 +74,7 @@ def _safe_error(value) -> str:
 
 
 def _key(kind: str, district: str, start: str, end: str) -> str:
-    cache_revision = "district-v3-smap-pass-union" if kind == "smap" else MODIS_PROCESSOR_CACHE_VERSION
+    cache_revision = PROCESSOR_CACHE_VERSION if kind == "smap" else MODIS_PROCESSOR_CACHE_VERSION
     return hashlib.sha256(f"{kind}|{district.casefold()}|{start}|{end}|{cache_revision}".encode()).hexdigest()
 
 
@@ -450,14 +451,32 @@ def _appeears_modis_subset(district: str, days: list[str], geometry, progress_ca
             for layer in APPEEARS_MODIS_LAYERS.values()],
         "output": {"projection": "native", "format": {"type": "geotiff"}},
         "geo": {"type": "FeatureCollection", "features": [feature]}}}
-    task_response = session.post(APPEEARS_API + "task", json=task, headers=headers, timeout=timeout)
-    task_response.raise_for_status()
-    body = task_response.json()
-    task_id = body.get("task_id") or body.get("taskid") or body.get("id")
-    if not task_id:
-        raise RuntimeError("AppEEARS did not return a task identifier.")
-    task_dir = output_dir / re.sub(r"[^A-Za-z0-9_-]", "_", str(task_id))
-    task_dir.mkdir(parents=True, exist_ok=False)
+    # A prior request may still be running after the local worker or HTTP
+    # request timed out. Resume its AppEEARS task instead of submitting a
+    # duplicate statewide-sized subset.
+    task_id = None
+    task_dir = None
+    for candidate in sorted(output_dir.iterdir()):
+        if not candidate.is_dir() or not re.fullmatch(r"[0-9a-fA-F-]{36}", candidate.name):
+            continue
+        try:
+            probe = session.get(APPEEARS_API + f"task/{candidate.name}", headers=headers, timeout=timeout)
+            probe.raise_for_status()
+            state = str(probe.json().get("status", "")).casefold()
+            if state not in {"error", "failed", "expired", "cancelled"}:
+                task_id, task_dir = candidate.name, candidate
+                break
+        except Exception:
+            continue
+    if task_id is None:
+        task_response = session.post(APPEEARS_API + "task", json=task, headers=headers, timeout=timeout)
+        task_response.raise_for_status()
+        body = task_response.json()
+        task_id = body.get("task_id") or body.get("taskid") or body.get("id")
+        if not task_id:
+            raise RuntimeError("AppEEARS did not return a task identifier.")
+        task_dir = output_dir / re.sub(r"[^A-Za-z0-9_-]", "_", str(task_id))
+        task_dir.mkdir(parents=True, exist_ok=False)
     deadline = time.monotonic() + 1800
     while True:
         status_response = session.get(APPEEARS_API + f"task/{task_id}", headers=headers, timeout=timeout)
@@ -789,6 +808,128 @@ def _discover_and_download(kind: str, district: str, first: date, last: date, ge
         retry_count=len(retry_events), retry_events=retry_events[-10:],
         dates_with_granules=dates_with_granules, dates_required=len(expected_dates))
     return relevant, source_status if relevant else ("unavailable" if not has_credentials else source_status), downloaded_count, len(granules)
+
+
+def _discover_and_subset_smap(district: str, first: date, last: date, geometry):
+    """Discover SPL3SMP_E granules and retrieve only the requested district window.
+
+    The source HDF5 files are global (hundreds of MB each). Harmony/HOSS is
+    mandatory here: a failed subset request never falls back to a full granule.
+    A POST processing request is the explicit authorization to retrieve missing
+    dates; normal GET/cache reads remain network-free.
+    """
+    from datetime import datetime
+    from harmony import BBox, Client, Collection, Request
+
+    meta = PRODUCTS["smap"]
+    root = _granule_dir("smap")
+    root.mkdir(parents=True, exist_ok=True)
+    bbox = tuple(float(v) for v in geometry.bounds)
+    expected = [(first + timedelta(days=i)).isoformat()
+        for i in range((last - first).days + 1)]
+    local_by_day = {}
+    downloaded_days = set()
+    for path in root.iterdir():
+        if (path.is_file() and "_subsetted" in path.name.casefold()
+                and path.suffix.casefold() in {".nc4", ".nc", ".h5"}):
+            day = _granule_day("smap", path)
+            if day in expected and day not in local_by_day and _verified_granule("smap", path):
+                local_by_day[day] = path
+
+    missing = [day for day in expected if day not in local_by_day]
+    records = []
+    if missing:
+        if not (os.getenv("EARTHDATA_TOKEN") or
+                (os.getenv("EARTHDATA_USERNAME") and os.getenv("EARTHDATA_PASSWORD"))):
+            _progress("smap", district, first.isoformat(), last.isoformat(),
+                stage="discovering", phase="authentication_required",
+                message="Verified cache is incomplete; Earthdata credentials are required for Harmony subsets.",
+                dates_required=len(expected), dates_with_granules=len(local_by_day))
+            return list(local_by_day.values()), "cached" if local_by_day else "unavailable", 0, len(local_by_day)
+        authenticate()
+        records = search_granules(meta["short_name"], meta["version"], bbox,
+            (first.isoformat(), last.isoformat()), page_size=2000)
+        by_day = {}
+        for record in records:
+            day = _granule_day("smap", Path(record.get("title", "")))
+            if day in missing and record.get("id"):
+                by_day.setdefault(day, record)
+
+        granule_records = [by_day[day] for day in missing if day in by_day]
+        ids = [record["id"] for record in granule_records]
+        discovered_days = {day for day in by_day}
+        _progress("smap", district, first.isoformat(), last.isoformat(),
+            stage="downloading", phase="harmony_spatial_subset",
+            message=f"CMR found {len(ids)} daily granules for {len(discovered_days)} dates; requesting district subsets.",
+            granules_discovered=len(records), granules_required=len(ids),
+            granules_cached=len(local_by_day), granules_downloaded=0,
+            dates_with_granules=len(discovered_days), dates_required=len(expected),
+            subset_method="NASA Harmony/HOSS spatial and variable subset")
+
+        token = os.getenv("EARTHDATA_TOKEN")
+        auth = None if token else (os.getenv("EARTHDATA_USERNAME"), os.getenv("EARTHDATA_PASSWORD"))
+        client = Client(auth=auth, token=token, download_timeout=(10, 90))
+        variables = [
+            "Soil_Moisture_Retrieval_Data_AM/soil_moisture_dca",
+            "Soil_Moisture_Retrieval_Data_AM/retrieval_qual_flag_dca",
+            "Soil_Moisture_Retrieval_Data_AM/latitude",
+            "Soil_Moisture_Retrieval_Data_AM/longitude",
+            "Soil_Moisture_Retrieval_Data_PM/soil_moisture_dca_pm",
+            "Soil_Moisture_Retrieval_Data_PM/retrieval_qual_flag_dca_pm",
+            "Soil_Moisture_Retrieval_Data_PM/latitude_pm",
+            "Soil_Moisture_Retrieval_Data_PM/longitude_pm",
+        ]
+        batch_size = max(1, min(14, int(os.getenv("FIELD_SHIFT_SMAP_BATCH_DAYS", "7"))))
+        records_by_day = {day: by_day[day] for day in discovered_days}
+        for offset in range(0, len(discovered_days), batch_size):
+            days = sorted(discovered_days)[offset:offset + batch_size]
+            batch_records = [records_by_day[day] for day in days]
+            batch_ids = [record["id"] for record in batch_records]
+            request = Request(collection=Collection(id="C2938664763-NSIDC_CPRD"),
+                spatial=BBox(*bbox),
+                temporal={"start": datetime.combine(date.fromisoformat(days[0]), datetime.min.time()),
+                    "stop": datetime.combine(date.fromisoformat(days[-1]), datetime.max.time()).replace(microsecond=0)},
+                variables=variables, granule_id=batch_ids, max_results=len(batch_ids),
+                skip_preview=True, format="application/netcdf")
+            job_id = client.submit(request)
+            client.wait_for_processing(job_id, show_progress=False)
+            futures = client.download_all(job_id, directory=str(root), overwrite=False)
+            for future in futures:
+                value = future.result() if hasattr(future, "result") else future
+                path = Path(value) if value else None
+                if not path or not path.is_file():
+                    continue
+                day = _granule_day("smap", path)
+                if day not in days or not _verified_granule("smap", path):
+                    raise ValueError(f"Harmony returned an invalid or unrequested SMAP subset: {path.name}")
+                if day not in local_by_day:
+                    downloaded_days.add(day)
+                local_by_day.setdefault(day, path)
+            _progress("smap", district, first.isoformat(), last.isoformat(),
+                stage="downloading", phase="harmony_spatial_subset",
+                message=f"Verified Harmony subsets for {len(local_by_day)} requested dates so far.",
+                granules_discovered=len(records), granules_required=len(ids),
+                granules_cached=sum(day in local_by_day and day not in discovered_days for day in expected),
+                granules_downloaded=sum(day in local_by_day for day in days),
+                dates_with_granules=len(discovered_days), dates_processed=len(local_by_day),
+                dates_required=len(expected))
+
+    paths = [local_by_day[day] for day in expected if day in local_by_day]
+    downloaded_count = len(downloaded_days)
+    if paths:
+        source_status = ("mixed_live_cached" if 0 < downloaded_count < len(paths)
+            else "live" if downloaded_count else "cached")
+    else:
+        source_status = "unavailable"
+    _progress("smap", district, first.isoformat(), last.isoformat(),
+        stage="discovery_complete", phase="harmony_subset_complete",
+        message=f"Prepared {len(paths)} valid spatially subsetted SMAP files; {len(expected)-len(paths)} dates remain missing.",
+        granules_discovered=len(records), granules_required=len(records),
+        granules_cached=max(0, len(paths)-downloaded_count), granules_downloaded=downloaded_count,
+        files_verified=len(paths), files_downloaded=downloaded_count,
+        dates_with_granules=len(paths), dates_processed=len(paths), dates_required=len(expected),
+        retrieval_method="NASA Harmony/HOSS spatial and variable subset")
+    return paths, source_status, downloaded_count, len(records)
 
 
 
@@ -1198,7 +1339,7 @@ def process_district(kind: str, district: str, start: str, end: str, geometry):
     first, last = _validate_dates(start, end)
     try:
         smap_min_coverage = _smap_minimum_coverage() if kind == "smap" else None
-        retrieval = ({"method": "earthdata_full_tile", "source": "CMR/Earthdata", "payload_bytes": 0,
+        retrieval = ({"method": "appeears_area_subset", "source": "AppEEARS MOD13Q1.061", "payload_bytes": 0,
             "processing_seconds": 0.0} if kind == "modis" else {})
         _progress(kind, district, start, end, stage="discovering",
             phase="discovery", message="Checking Earthdata access and discovering product granules.",
@@ -1238,30 +1379,28 @@ def process_district(kind: str, district: str, start: str, end: str, geometry):
             except Exception as subset_exc:
                 subset_reason = _safe_error(subset_exc)
                 partial_subset_status = processing_status(kind, district, start, end)
-                LOG.warning("AppEEARS MODIS subset failed validation/retrieval for %s %s..%s; using full-tile fallback: %s",
+                LOG.warning("AppEEARS MODIS spatial subset is incomplete for %s %s..%s; no broader tile download will be started: %s",
                     district, start, end, subset_reason)
-                _progress(kind, district, start, end, stage="discovering", phase="appeears_fallback",
-                    message="AppEEARS subset retrieval or validation failed; falling back to the existing full-tile Earthdata path.",
-                    retrieval_method="earthdata_full_tile_fallback", retrieval_source="CMR/Earthdata",
+                _progress(kind, district, start, end, stage="failed", phase="appeears_subset_incomplete",
+                    message="AppEEARS district subset is incomplete; no broader MODIS tile was downloaded.",
+                    retrieval_method="appeears_area_subset", retrieval_source="AppEEARS MOD13Q1.061",
                     subset_failure=subset_reason, payload_bytes=partial_subset_status.get("payload_bytes", 0),
                     retrieval_processing_seconds=round(time.monotonic() - subset_started, 3))
-                retrieval = {"method": "earthdata_full_tile_fallback", "source": "CMR/Earthdata",
+                retrieval = {"method": "appeears_area_subset", "source": "AppEEARS MOD13Q1.061",
                     "fallback_reason": subset_reason,
                     "subset_payload_bytes": partial_subset_status.get("payload_bytes", 0),
                     "payload_bytes": partial_subset_status.get("payload_bytes", 0),
                     "files_downloaded": partial_subset_status.get("files_downloaded", 0),
                     "processing_seconds": round(time.monotonic() - subset_started, 3),
                     "layers": list(APPEEARS_MODIS_LAYERS.values()), "dates": expected_subset_days}
+                raise RuntimeError(f"Selective AppEEARS MOD13Q1 subset unavailable: {subset_reason}") from subset_exc
+        else:
+            if kind == "smap":
+                paths, source_status, downloaded_count, discovered_count = _discover_and_subset_smap(
+                    district, first, last, geometry)
+            else:
                 paths, source_status, downloaded_count, discovered_count = _discover_and_download(
                     kind, district, first, last, geometry)
-                fallback_status = processing_status(kind, district, start, end)
-                retrieval["payload_bytes"] += fallback_status.get("payload_bytes", 0)
-                retrieval["files_downloaded"] += fallback_status.get("files_downloaded", 0)
-                retrieval["processing_seconds"] = round(time.monotonic() - subset_started, 3)
-                retrieval["fallback_completed"] = True
-        else:
-            paths, source_status, downloaded_count, discovered_count = _discover_and_download(
-                kind, district, first, last, geometry)
         discovery_status = processing_status(kind, district, start, end)
         _progress(kind, district, start, end, stage="processing",
             phase="extraction", message=f"Processing {len(paths)} downloaded or cached granule(s).",
@@ -1524,7 +1663,7 @@ def status():
             (os.getenv("EARTHDATA_USERNAME") and os.getenv("EARTHDATA_PASSWORD")))) if kind == "modis" else
             bool(os.getenv("EARTHDATA_TOKEN") or
             (os.getenv("EARTHDATA_USERNAME") and os.getenv("EARTHDATA_PASSWORD"))),
-        "access_method": ("AppEEARS MOD13Q1 area subset with native-grid validation and Earthdata full-tile fallback"
+        "access_method": ("AppEEARS MOD13Q1 district/date subset with native-grid validation; failed subsets remain missing"
             if kind == "modis" else
             "Earthdata authentication + CMR discovery + authenticated granule download + local district QA extraction")}
         for kind, meta in PRODUCTS.items()}

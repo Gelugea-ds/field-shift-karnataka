@@ -99,22 +99,36 @@ def process_modis(path):
                 QA_rule="MODLAND good; usefulness<=1; adjacent/mixed cloud, snow and shadow bits clear")
         return {"input":str(path),"output":str(out),"valid_pixels":int(valid.sum()),"total_pixels":int(valid.size)}
 
-def process_ecostress_lste(lst_path,qc_path,cloud_path=None,water_path=None):
+def process_ecostress_lste(lst_path,qc_path,cloud_path=None,water_path=None,output_dir=None):
     import rasterio
-    with rasterio.open(lst_path) as ds: raw=ds.read(1); profile=ds.profile.copy()
-    with rasterio.open(qc_path) as ds: qc=ds.read(1)
+    with rasterio.open(lst_path) as ds:
+        raw=ds.read(1); profile=ds.profile.copy(); grid=(ds.width,ds.height,ds.crs,ds.transform); nodata=ds.nodata
+    def aligned(path,label):
+        with rasterio.open(path) as ds:
+            if (ds.width,ds.height,ds.crs,ds.transform)!=grid:
+                raise ValueError(f"ECOSTRESS {label} raster is not aligned to the LST grid")
+            return ds.read(1)
+    qc=aligned(qc_path,"QC")
+    if nodata is not None: raw=np.where(raw==nodata,np.nan,raw)
     cloud=water=None
-    if cloud_path:
-        with rasterio.open(cloud_path) as ds: cloud=ds.read(1)
-    if water_path:
-        with rasterio.open(water_path) as ds: water=ds.read(1)
+    if cloud_path: cloud=aligned(cloud_path,"cloud mask")
+    if water_path: water=aligned(water_path,"water mask")
     celsius,valid=ecostress_lste_mask_and_scale(raw,qc,cloud,water)
     profile.update(dtype="float32",nodata=-9999.0,count=1,compress="deflate")
-    out=OUT/(Path(lst_path).stem+"_LST_QA_C.tif")
+    out=Path(output_dir or OUT)/(Path(lst_path).stem+"_LST_QA_COG_v2.tif")
+    out.parent.mkdir(parents=True,exist_ok=True)
+    if out.is_file():
+        try:
+            with rasterio.open(out) as existing:
+                if existing.count == 1 and existing.crs and existing.width and existing.height:
+                    return {"input":str(lst_path),"output":str(out),"valid_pixels":int(np.count_nonzero(existing.read(1)!=existing.nodata)),
+                        "total_pixels":existing.width*existing.height,"data_status":"cached"}
+        except Exception:
+            pass
     with rasterio.open(out,"w",**profile) as dst:
         dst.write(np.where(valid,celsius,-9999).astype("float32"),1)
-        dst.update_tags(1,units="degree_C",scale_applied="0.02 K then -273.15",
-                        QA_rule="V002 mandatory QC bits 1:0 == 00; optional cloud/water masks == 0")
+        dst.update_tags(1,units="degree_C",scale_applied="source tiled COG is float Kelvin; subtract 273.15",
+                        QA_rule="V002 mandatory QC bits 1:0 == 00; cloud and water masks == 0 when supplied")
     return {"input":str(lst_path),"output":str(out),"valid_pixels":int(valid.sum()),"total_pixels":int(valid.size)}
 
 
@@ -170,25 +184,41 @@ def process_smap(path):
     sidecar.write_text(json.dumps(summary,indent=2),encoding="utf-8")
     return summary
 
-def process_ecostress_jet(etdaily_path,cloud_path=None,water_path=None):
+def process_ecostress_jet(etdaily_path,cloud_path=None,water_path=None,output_dir=None):
     import rasterio
     with rasterio.open(etdaily_path) as ds:
         arr=ds.read(1).astype("float32")
         profile=ds.profile.copy()
-        units=ds.tags(1).get("units") or ds.tags().get("units") or "unspecified"
+        units=ds.tags(1).get("units") or ds.tags().get("units") or "mm/day"
+        grid=(ds.width,ds.height,ds.crs,ds.transform); nodata=ds.nodata
     valid=np.isfinite(arr)
+    if nodata is not None: valid &= arr!=nodata
     cloud=water=None
     if cloud_path:
-        with rasterio.open(cloud_path) as ds: cloud=ds.read(1)
+        with rasterio.open(cloud_path) as ds:
+            if (ds.width,ds.height,ds.crs,ds.transform)!=grid: raise ValueError("ECOSTRESS cloud mask raster is not aligned to the ET grid")
+            cloud=ds.read(1)
         valid &= (cloud==0)
     if water_path:
-        with rasterio.open(water_path) as ds: water=ds.read(1)
+        with rasterio.open(water_path) as ds:
+            if (ds.width,ds.height,ds.crs,ds.transform)!=grid: raise ValueError("ECOSTRESS water mask raster is not aligned to the ET grid")
+            water=ds.read(1)
         valid &= (water==0)
     profile.update(dtype="float32",nodata=-9999.0,count=1,compress="deflate")
-    out=OUT/(Path(etdaily_path).stem+"_JET_QA.tif")
+    out=Path(output_dir or OUT)/(Path(etdaily_path).stem+"_JET_QA_v3.tif")
+    out.parent.mkdir(parents=True,exist_ok=True)
+    if out.is_file():
+        try:
+            with rasterio.open(out) as existing:
+                if existing.count == 1 and existing.crs and existing.width and existing.height:
+                    return {"input":str(etdaily_path),"output":str(out),"units":units,
+                        "valid_pixels":int(np.count_nonzero(existing.read(1)!=existing.nodata)),
+                        "total_pixels":existing.width*existing.height,"data_status":"cached"}
+        except Exception:
+            pass
     with rasterio.open(out,"w",**profile) as dst:
         dst.write(np.where(valid,arr,-9999.0).astype("float32"),1)
-        dst.update_tags(1,units=units,
+        dst.update_tags(1,units=units,units_source="ECOSTRESS ECO_L3T_JET V002 ETdaily product definition when source COG omits the tag",
             qa_rule="finite values; cloud mask == 0; water mask == 0 where provided",
             warning="Preserve product-provided units; do not assume mm/day without checking matching product guide.")
     return {"input":str(etdaily_path),"output":str(out),"units":units,

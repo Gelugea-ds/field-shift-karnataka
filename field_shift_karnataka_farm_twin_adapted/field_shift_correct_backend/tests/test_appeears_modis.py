@@ -151,26 +151,20 @@ def test_appeears_fill_and_qa_rules_remain_strict():
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("AppEEARS authentication rejected"), TimeoutError("AppEEARS timed out")])
-def test_appeears_failure_falls_back_to_full_tile_path(monkeypatch, tmp_path, failure):
+def test_appeears_failure_does_not_expand_to_full_tile_download(monkeypatch, tmp_path, failure):
     monkeypatch.setattr(service, "_root", lambda: tmp_path)
     monkeypatch.setattr(service, "_appeears_modis_subset",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(failure))
-    hdf = tmp_path / "MOD13Q1.A2025257.h25v07.061.fixture.hdf"
-    hdf.write_bytes(b"fixture")
     monkeypatch.setattr(service, "_discover_and_download",
-        lambda *_args: ([hdf], "live", 1, 1))
-    monkeypatch.setattr(service, "_modis_granule_stats", lambda *_args: {
-        "sum": 1.0, "count": 2, "min": 0.4, "max": 0.6, "district_pixels": 4,
-        "qa_counts": {"district_pixels": 4, "summaryqa_good": 2}})
+        lambda *_args: (_ for _ in ()).throw(AssertionError("broad tile download must not run")))
     result = service.process_district("modis", "Mysuru", "2025-09-14", "2025-09-14", box(75, 12, 77, 13))
-    assert result["data_status"] == "available"
-    assert result["retrieval_method"] == "earthdata_full_tile_fallback"
-    assert result["retrieval_source"] == "CMR/Earthdata"
+    assert result["data_status"] == "unavailable"
+    assert result["retrieval_method"] == "appeears_area_subset"
     assert "AppEEARS" in result["retrieval_fallback_reason"]
 
 
 @pytest.mark.parametrize("failure", ["unauthorized", "timeout"])
-def test_appeears_authentication_or_network_failure_uses_full_tile_fallback(monkeypatch, tmp_path, failure):
+def test_appeears_authentication_or_network_failure_does_not_download_broad_tile(monkeypatch, tmp_path, failure):
     import requests
 
     monkeypatch.setattr(service, "_root", lambda: tmp_path)
@@ -184,14 +178,14 @@ def test_appeears_authentication_or_network_failure_uses_full_tile_fallback(monk
             return _Response(status=401)
 
     monkeypatch.setattr(requests, "Session", FailedSession)
-    hdf = tmp_path / "MOD13Q1.A2025257.h25v07.061.fixture.hdf"
-    hdf.write_bytes(b"fixture")
-    monkeypatch.setattr(service, "_discover_and_download", lambda *_args: ([hdf], "live", 1, 1))
+    monkeypatch.setattr(service, "_discover_and_download",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("broad tile download must not run")))
     monkeypatch.setattr(service, "_modis_granule_stats", lambda *_args: {
         "sum": 1.0, "count": 2, "min": 0.4, "max": 0.6, "district_pixels": 4,
         "qa_counts": {"district_pixels": 4, "summaryqa_good": 2}})
     result = service.process_district("modis", "Mysuru", "2025-09-14", "2025-09-14", box(75, 12, 77, 13))
-    assert result["retrieval_method"] == "earthdata_full_tile_fallback"
+    assert result["retrieval_method"] == "appeears_area_subset"
+    assert result["data_status"] == "unavailable"
     assert "never-print-this-password" not in json.dumps(result)
 
 

@@ -24,17 +24,26 @@ def extract_district_features(geometry_geojson):
         except Exception as exc:
             out[feature]=None; warnings.append(f"{feature}: {exc}")
     gaez_path=Path(__file__).resolve().parents[1]/"data/gaez_layers.json"
+    gaez_metadata_path=Path(__file__).resolve().parents[1]/"data/gaez_metadata.json"
     gaez_values={}
     if gaez_path.exists():
         try:
             layers=json.loads(gaez_path.read_text(encoding="utf-8"))
+            metadata=json.loads(gaez_metadata_path.read_text(encoding="utf-8")) if gaez_metadata_path.exists() else {}
             for crop,path in layers.items():
                 if crop.startswith("_") or not path: continue
+                crop_metadata=metadata.get(crop)
+                required=("provider","gaez_version","crop","land_utilization_type","water_regime",
+                    "input_level","climate_period_or_scenario","units","source_url")
+                if not isinstance(crop_metadata,dict) or any(not crop_metadata.get(key) for key in required):
+                    warnings.append(f"GAEZ:{crop}: crop-specific FAO/IIASA layer metadata is incomplete; value omitted")
+                    continue
                 try:
                     summary=zonal_summary(path,geometry_geojson)
                     if summary and summary["count"]:
                         gaez_values[crop]=summary["mean"]
-                        provenance[f"gaez:{crop}"]={"raster_path":path,"zonal_summary":summary}
+                        provenance[f"gaez:{crop}"]={"provider":"FAO/IIASA","product":crop_metadata.get("gaez_version"),
+                            "layer_metadata":crop_metadata,"raster_path":path,"zonal_summary":summary}
                 except Exception as exc: warnings.append(f"gaez:{crop}: {exc}")
         except Exception as exc: warnings.append(f"GAEZ config: {exc}")
     out["gaez_suitability_by_crop"]=gaez_values
@@ -64,12 +73,23 @@ def extract_point_features(latitude, longitude):
             except Exception as exc: warnings.append(f"{key}: {exc}")
     out["gaez_suitability_by_crop"]={}
     cfg=Path(__file__).resolve().parents[1]/"data/gaez_layers.json"
+    metadata_path=Path(__file__).resolve().parents[1]/"data/gaez_metadata.json"
     if cfg.exists():
         try:
+            metadata=json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {}
             for crop,path in json.loads(cfg.read_text()).items():
                 if crop.startswith("_") or not path: continue
+                crop_metadata=metadata.get(crop)
+                required=("provider","gaez_version","crop","land_utilization_type","water_regime",
+                    "input_level","climate_period_or_scenario","units","source_url")
+                if not isinstance(crop_metadata,dict) or any(not crop_metadata.get(key) for key in required):
+                    warnings.append(f"GAEZ:{crop}: crop-specific FAO/IIASA layer metadata is incomplete; value omitted")
+                    continue
                 val=sample_point(path,longitude,latitude)
-                if val is not None: out["gaez_suitability_by_crop"][crop]=val
+                if val is not None:
+                    out["gaez_suitability_by_crop"][crop]=val
+                    provenance[f"gaez:{crop}"]={"provider":"FAO/IIASA","product":crop_metadata.get("gaez_version"),
+                        "layer_metadata":crop_metadata,"raster_path":path,"sampling":"point"}
         except Exception as exc: warnings.append(f"GAEZ: {exc}")
     out["_provenance"]=provenance; out["_warnings"]=warnings
     return out

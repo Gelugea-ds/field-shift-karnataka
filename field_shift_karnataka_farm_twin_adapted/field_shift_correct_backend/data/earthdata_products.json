@@ -49,6 +49,21 @@
       "provider": "GES_DISC",
       "description": "IMERG V07 daily Late Run precipitation",
       "role": "precipitation (lower latency; provisional relative to Final)"
+    },
+    "gpm_early": {
+      "short_name": "GPM_3IMERGDE",
+      "version": "07",
+      "provider": "GES_DISC",
+      "description": "IMERG V07 daily Early Run precipitation",
+      "role": "precipitation (near-real-time preliminary; distinct from Late and Final)"
+    },
+    "srtm": {
+      "short_name": "SRTMGL1",
+      "version": "003",
+      "provider": "LPDAAC_ECS",
+      "collection_id": "C2763266360-LPCLOUD",
+      "description": "Shuttle Radar Topography Mission global 1 arc-second elevation; static 2000 baseline",
+      "role": "elevation"
     }
   }
 }

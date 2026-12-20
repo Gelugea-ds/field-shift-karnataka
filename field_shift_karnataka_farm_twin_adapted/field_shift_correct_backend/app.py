@@ -12,6 +12,9 @@ from nasa.power import fetch_daily, summarize_daily
 from nasa.cmr import search_collections, search_granules
 from nasa.earthdata import authenticate, search_product, download_granules
 from nasa import gpm as gpm_service
+from nasa.gpm_runs import run_availability as gpm_run_availability
+from nasa import ecostress as ecostress_service
+from nasa.srtm import acquire_district_dem
 from nasa import satellite_indices as satellite_index_service
 from processing.features import extract_point_features, extract_district_features
 from engine.suitability import score_crops
@@ -115,8 +118,10 @@ def data_sources():
       "live_direct":{"NASA POWER":"Daily meteorology; live when queried, with successful responses cached for 12 hours; no Earthdata login."},
       "earthdata_catalogue":PRODUCTS,
       "gpm_imerg":{"product":"GPM_3IMERGDF","version":"07","doi":"10.5067/GPM/IMERGDF/DAY/07",
-        "configured":True,"authentication_required":True,"subset_method":"NASA Harmony/HOSS",
-        "measurements_bundled":False},
+        "configured":gpm_service.credentials_configured(),"authentication_required":True,"subset_method":"NASA Harmony/HOSS",
+        "measurements_bundled":False,
+        "runs":{"early":"GPM_3IMERGDE V07","late":"GPM_3IMERGDL V07","final":"GPM_3IMERGDF V07"},
+        "availability_endpoint":"/satellite/gpm/runs/availability"},
       "local_geospatial":{"district_boundaries":"KSRSAC/K-GIS EPSG:4326 GeoJSON",
                           "district_count":len(DISTRICTS),
                           "status":"verified_local" if LOCAL_DISTRICT_BOUNDARIES.is_file() else "unavailable",
@@ -124,9 +129,13 @@ def data_sources():
                           "usage_terms":"Representational only; validate accuracy; not for legal or commercial use."},
       "local_layers":{"SMAP":"optional preprocessed GeoTIFF","GPM":"optional preprocessed GeoTIFF",
        "MODIS":"optional QA-screened NDVI GeoTIFF","ECOSTRESS":"optional QA-screened LST GeoTIFF",
-       "SRTM":"optional DEM GeoTIFF","GAEZ":"optional official GAEZ raster"},
+       "SRTM":"optional clipped SRTMGL1 V003 DEM GeoTIFF",
+       "GAEZ":"optional crop/scenario-specific FAO/IIASA GAEZ v5 raster"},
+      "gaez_provider":{"name":"FAO and IIASA","is_nasa":False,"version":"GAEZ v5",
+        "portal":"https://gaez.fao.org/","metadata_required_before_use":True},
       "earthdata_auth":{"configured":bool(os.getenv("EARTHDATA_TOKEN") or (os.getenv("EARTHDATA_USERNAME") and os.getenv("EARTHDATA_PASSWORD"))),
                         "required_for_granule_downloads":True},
+      "download_policy":"Full-granule download endpoint is disabled for GPM, SMAP, MODIS, ECOSTRESS and SRTM; use product-specific spatial subset routes.",
       "important":"Catalogue entries are not downloaded data. Granules require Earthdata credentials and product-specific QA before use."
     }
 
@@ -151,6 +160,8 @@ def granules(product_key: str, west:float, south:float, east:float, north:float,
 def download(product_key: str, west:float, south:float, east:float, north:float,
              start:str, end:str, limit:int=5):
     if product_key not in PRODUCTS: raise HTTPException(404,"Unknown product key")
+    if product_key in {"smap", "gpm", "gpm_early", "gpm_late", "modis", "ecostress_lst", "ecostress_et", "srtm"}:
+        raise HTTPException(409, "This product requires its spatial-subset workflow; full-granule downloads are disabled.")
     p=PRODUCTS[product_key]
     try:
         authenticate()
@@ -691,6 +702,16 @@ def _gpm_request(district: str, start_date: str, end_date: str):
 def gpm_status():
     return gpm_service.status()
 
+@app.get("/satellite/gpm/runs/availability")
+def gpm_runs_availability(west: float, south: float, east: float, north: float,
+                          start: str = "2026-06-01", end: str = "2026-10-31"):
+    try:
+        return gpm_run_availability((west, south, east, north), start, end)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"NASA GPM run availability check failed: {exc}") from exc
+
 
 @app.get("/satellite/gpm/process-status")
 def gpm_process_status(district: str, start_date: str, end_date: str):
@@ -771,7 +792,7 @@ def satellite_index_metadata(kind: str):
                  "https://nsidc.org/sites/default/files/documents/user-guide/spl3smp_e-v006-userguide.pdf"],
     }
     return {**metadata, "references": references[kind],
-        "access_method": ("AppEEARS MOD13Q1 area/date/layer subset with native-grid validation and CMR/Earthdata full-tile fallback"
+        "access_method": ("AppEEARS MOD13Q1 area/date/layer subset with native-grid validation; no broader tile download on subset failure"
             if kind == "modis" else
             "Earthdata authentication + CMR granule discovery + local district quality-screening and extraction")}
 
@@ -814,3 +835,39 @@ def satellite_index_process(background_tasks: BackgroundTasks, kind: str, distri
     return JSONResponse(status_code=202, content={"accepted": True, "district": name,
         "start_date": start_date, "end_date": end_date,
         "processing": satellite_index_service.processing_status(kind, name, start_date, end_date)})
+
+
+@app.get("/satellite/ecostress/{kind}/district/{district}/timeseries")
+def ecostress_timeseries(kind: str, district: str, start_date: str, end_date: str):
+    try:
+        request = DistrictFarmRequest(district=district, start_date=start_date, end_date=end_date)
+        name, _geometry, _features = _fetch_district_feature(request.district)
+        return ecostress_service.load_summary(kind, name, start_date, end_date)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"ECOSTRESS summary is unavailable: {exc}") from exc
+
+
+@app.post("/satellite/ecostress/{kind}/district/{district}/process")
+def ecostress_process(kind: str, district: str, start_date: str, end_date: str, max_granules: int = 40):
+    try:
+        request = DistrictFarmRequest(district=district, start_date=start_date, end_date=end_date)
+        name, geometry, _features = _fetch_district_feature(request.district)
+        return ecostress_service.retrieve_district(kind, name, geometry, start_date, end_date, max_granules)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"ECOSTRESS retrieval/processing failed: {exc}") from exc
+
+
+@app.post("/satellite/srtm/district/{district}/process")
+def srtm_process(district: str):
+    try:
+        request = DistrictFarmRequest(district=district)
+        name, geometry, _features = _fetch_district_feature(request.district)
+        return acquire_district_dem(name, geometry)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"NASA SRTM acquisition/processing failed: {exc}") from exc

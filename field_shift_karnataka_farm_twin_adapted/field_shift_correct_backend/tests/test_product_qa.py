@@ -13,11 +13,12 @@ def test_modis_scale_and_qa():
     assert mask.tolist()==[True,False,False]
     assert np.isclose(scaled[0],0.5)
 
-def test_ecostress_lste_scale_and_mask():
-    raw=np.array([15000,16000,0],dtype=np.uint16)
-    qc=np.array([0,1,0],dtype=np.uint16)
-    temp,mask=ecostress_lste_mask_and_scale(raw,qc)
-    assert mask.tolist()==[True,False,False]
+def test_ecostress_lste_tiled_cog_is_kelvin_not_packed_hdf():
+    kelvin=np.array([300.0,310.0,np.nan,500.0],dtype=np.float32)
+    qc=np.array([0,1,0,0],dtype=np.uint16)
+    cloud=np.array([0,0,0,0],dtype=np.uint8)
+    temp,mask=ecostress_lste_mask_and_scale(kelvin,qc,cloud)
+    assert mask.tolist()==[True,False,False,False]
     assert np.isclose(temp[0],26.85,atol=0.02)
 
 def test_gpm_nonnegative_daily():

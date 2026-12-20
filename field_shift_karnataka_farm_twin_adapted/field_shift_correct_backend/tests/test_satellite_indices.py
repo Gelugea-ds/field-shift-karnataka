@@ -118,10 +118,11 @@ def test_modis_rejects_qa_layers_with_misaligned_crs(tmp_path, monkeypatch):
 
 def test_processed_summary_is_persisted_and_status_reports_completion(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "_root", lambda: tmp_path)
-    granule = tmp_path / "MOD13Q1.A2025177.h10v05.061.test.hdf"
-    granule.write_bytes(b"cached fixture")
-    monkeypatch.setattr(service, "_discover_and_download",
-        lambda *args: ([granule], "cached", 0, 1))
+    monkeypatch.setattr(service, "_appeears_modis_subset", lambda *_args, **_kwargs: ({
+        "2025-06-26": {"NDVI": tmp_path / "ndvi.tif"}}, {
+            "method": "appeears_subset_cache", "source": "AppEEARS MOD13Q1.061",
+            "payload_bytes": 0, "processing_seconds": 0, "layers": list(service.APPEEARS_MODIS_LAYERS.values()),
+            "dates": ["2025-06-26"]}))
     monkeypatch.setattr(service, "_modis_granule_stats", lambda *args: {
         "sum": 1.5, "count": 3, "min": 0.4, "max": 0.6, "district_pixels": 3})
     result = service.process_district("modis", "Mysuru", "2025-06-27", "2025-07-01", box(75, 12, 77, 13))
@@ -133,10 +134,11 @@ def test_processed_summary_is_persisted_and_status_reports_completion(monkeypatc
 
 def test_partial_valid_processing_reports_completed_with_gaps(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "_root", lambda: tmp_path)
-    granule = tmp_path / "MOD13Q1.A2025177.h10v05.061.test.hdf"
-    granule.write_bytes(b"cached fixture")
-    monkeypatch.setattr(service, "_discover_and_download",
-        lambda *args: ([granule], "cached", 0, 1))
+    monkeypatch.setattr(service, "_appeears_modis_subset", lambda *_args, **_kwargs: ({
+        "2025-06-26": {"NDVI": tmp_path / "ndvi.tif"}}, {
+            "method": "appeears_subset_cache", "source": "AppEEARS MOD13Q1.061",
+            "payload_bytes": 0, "processing_seconds": 0, "layers": list(service.APPEEARS_MODIS_LAYERS.values()),
+            "dates": ["2025-06-26"]}))
     monkeypatch.setattr(service, "_modis_granule_stats", lambda *args: {
         "sum": 0.5, "count": 1, "min": 0.5, "max": 0.5, "district_pixels": 4})
     service.process_district("modis", "Mysuru", "2025-06-27", "2025-07-01", box(75, 12, 77, 13))
@@ -275,29 +277,16 @@ def test_granule_download_uses_earthaccess_and_caches_result(monkeypatch, tmp_pa
     assert discovered == 1
 
 
-def test_granule_download_failure_returns_missing_observation(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
+def test_modis_subset_failure_does_not_try_full_tile_download(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "_root", lambda: tmp_path)
-    monkeypatch.setenv("EARTHDATA_TOKEN", "test-token")
-    class Response:
-        status_code = 403
-        headers = {}
-        def __enter__(self): return self
-        def __exit__(self, *_args): return False
-        def iter_content(self, chunk_size): return iter([])
-    class Session:
-        def get(self, *_args, **_kwargs): return Response()
-    auth = SimpleNamespace(get_session=lambda: Session())
-    monkeypatch.setattr(service, "authenticate", lambda: auth)
-    remote = SimpleNamespace(data_links=lambda: ["https://example.invalid/MOD13Q1.A2025185.h10v05.061.test.hdf"])
-    monkeypatch.setattr(service, "search_product", lambda *args, **kwargs: [remote])
-    result = service.process_district(
-        "modis", "Mysuru", "2025-07-04", "2025-07-05", box(75, 12, 77, 13))
+    monkeypatch.setattr(service, "_appeears_modis_subset",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("AppEEARS unavailable")))
+    monkeypatch.setattr(service, "_discover_and_download",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("full tile download must not run")))
+    result = service.process_district("modis", "Mysuru", "2025-07-04", "2025-07-05", box(75, 12, 77, 13))
     assert result["data_status"] == "unavailable"
-    assert result["missing_observation_dates"]
-    assert result["observations"][0]["ndvi"] is None
-    assert service.processing_status("modis", "Mysuru", "2025-07-04", "2025-07-05")["granules_discovered"] == 1
+    assert result["retrieval_method"] == "appeears_area_subset"
+    assert "AppEEARS unavailable" in result["retrieval_fallback_reason"]
 
 
 def test_smap_granule_date_is_parsed_for_v006_filename():
@@ -433,7 +422,7 @@ def test_smap_processing_resumes_from_processed_granule_checkpoint(monkeypatch, 
             "valid_pixel_count": 1, "district_pixel_count": 2,
             "valid_observation_count": 1, "minimum": 0.2, "maximum": 0.2}
 
-    monkeypatch.setattr(service, "_discover_and_download", discovery)
+    monkeypatch.setattr(service, "_discover_and_subset_smap", discovery)
     monkeypatch.setattr(service, "_read_smap_granule", reader)
     first_result = service.process_district("smap", "Mysuru", "2025-07-01", "2025-07-02", box(75, 12, 77, 13))
     assert first_result["valid_observation_count"] == 1

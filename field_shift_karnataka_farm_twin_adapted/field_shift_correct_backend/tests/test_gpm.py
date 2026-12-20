@@ -9,6 +9,16 @@ from nasa import gpm
 from processing.product_qa import gpm_daily_precipitation
 
 
+@pytest.fixture(autouse=True)
+def isolate_legacy_gpm_granules(monkeypatch, tmp_path):
+    monkeypatch.setattr(gpm, "legacy_download_root", lambda: tmp_path / "legacy-gpm")
+
+
+def test_gpm_new_granules_use_configurable_cache(monkeypatch, tmp_path):
+    monkeypatch.setenv("FIELD_SHIFT_CACHE_DIR", str(tmp_path / "configured-cache"))
+    assert gpm.download_root() == tmp_path / "configured-cache" / "gpm" / "granules"
+
+
 def test_gpm_daily_units_fill_and_invalid_values():
     values, mask = gpm._daily_mm(np.array([[1.0, -9999.0, np.nan, -1.0]]), "mm/day", -9999.0)
     assert values[0, 0] == 1
@@ -265,7 +275,7 @@ def test_gpm_capability_lookup_reports_supported_operations(monkeypatch):
     assert capabilities["formats"] == ["application/netcdf"]
 
 
-def test_gpm_full_granule_fallback_when_harmony_fails_and_partial_success(monkeypatch, tmp_path):
+def test_gpm_harmony_failure_does_not_download_full_global_granule(monkeypatch, tmp_path):
     import xarray as xr
     from types import SimpleNamespace
     granule = SimpleNamespace(concept_id="G-REALISTIC", data_links=lambda: ["https://example/GPM.20250601.nc4"])
@@ -283,17 +293,14 @@ def test_gpm_full_granule_fallback_when_harmony_fails_and_partial_success(monkey
     def fail_subset(*_args):
         raise RuntimeError("Harmony service unavailable")
     monkeypatch.setattr(gpm, "_download_spatial_subsets", fail_subset)
-    monkeypatch.setattr(gpm, "download_granules", lambda *args: [path])
     monkeypatch.setenv("FIELD_SHIFT_GPM_BATCH_DAYS", "7")
     result = gpm.process_district("Gadag", "2025-06-01", "2025-06-02", box(75, 14.9, 75.2, 15.1))
-    assert result["data_status"] == "available", result.get("unavailable_reason")
-    assert result["partial_success"] is True
-    assert result["valid_observation_days"] == 1
-    assert result["missing_observation_dates"] == ["2025-06-02"]
-    assert result["observations"][0]["mean_precipitation_mm_day"] == pytest.approx(4.0)
-    assert result["processing"]["granules_downloaded"] == 1
-    assert result["provenance"]["retrieval_method"].startswith("Harmony subset with original-granule fallback")
-    assert len(result["provenance"]["harmony_fallback_batches"]) == 1
+    assert result["data_status"] == "unavailable"
+    assert result["processing"]["granules_discovered"] == 1
+    assert result["processing"]["granules_downloaded"] == 0
+    assert "no files" in result["unavailable_reason"].casefold()
+    assert "full global granules were not downloaded" in result["unavailable_reason"]
+    assert "Harmony service unavailable" in result["unavailable_reason"]
 
 
 def test_gpm_diagnostic_redacts_earthdata_secrets(monkeypatch):

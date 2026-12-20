@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from nasa.power import fetch_daily, summarize_daily
-from nasa.earthdata import authenticate, search_product, download_granules
+from nasa.earthdata import search_product, download_granules
 
 CFG=json.loads((ROOT/"data/study_area_dharwad.json").read_text())
 START=CFG["study_period"]["start"]
@@ -92,7 +92,6 @@ def acquire_power(points):
     return {"sample_points":len(points),"daily_rows":len(rows),"csv":str(path)}
 
 def acquire_earthdata(poly):
-    authenticate()
     minx,miny,maxx,maxy=poly.bounds
     bbox=(minx,miny,maxx,maxy)
     products=json.loads((DATA/"earthdata_products.json").read_text())["products"]
@@ -115,6 +114,10 @@ def acquire_earthdata(poly):
             except Exception:
                 compact.append({"granule":str(g)})
         meta.write_text(json.dumps(compact,indent=2),encoding="utf-8")
+        if key in {"smap","gpm","gpm_early","gpm_late","modis","ecostress_lst","ecostress_et","srtm"}:
+            results[key]["downloaded_files"]=0
+            results[key]["status"]="spatial_subset_required"
+            continue
         if granules:
             saved=download_granules(granules,ROOT/"downloads"/key)
             results[key]["downloaded_files"]=len(saved)

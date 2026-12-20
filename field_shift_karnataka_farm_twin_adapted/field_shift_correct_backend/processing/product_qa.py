@@ -31,14 +31,15 @@ def modis_vi_scale_and_mask(raw_vi, detailed_qa, strict=True):
     scaled=raw.astype("float32")*0.0001
     return np.where(mask,scaled,np.nan),mask
 
-def ecostress_lste_mask_and_scale(raw_lst, qc, cloud=None, water=None):
-    raw=np.asarray(raw_lst)
+def ecostress_lste_mask_and_scale(lst_kelvin, qc, cloud=None, water=None):
+    """Screen the V002 tiled GeoTIFF layers (LST is already Kelvin float)."""
+    kelvin=np.asarray(lst_kelvin,dtype="float32")
     q=np.asarray(qc,dtype="uint16")
-    # V002 mandatory QA bits 1:0: 00 = TES-produced pixel without mandatory degradation flags.
-    mask=np.isfinite(raw) & (raw>=7500) & (raw<=65535) & ((q & 0b11)==0)
+    # V002 tiled COG LST is float Kelvin (scale_factor=1). The 0.02
+    # multiplier belongs to the packed HDF5 SDS, not this tiled GeoTIFF.
+    mask=np.isfinite(kelvin) & (kelvin>=180.0) & (kelvin<=400.0) & ((q & 0b11)==0)
     if cloud is not None: mask &= (np.asarray(cloud)==0)
     if water is not None: mask &= (np.asarray(water)==0)
-    kelvin=raw.astype("float32")*0.02
     celsius=kelvin-273.15
     return np.where(mask,celsius,np.nan),mask
 
