@@ -31,7 +31,16 @@ export const getDistrictRecommendations = (payload) => apiRequest("/recommendati
   method: "POST", body: JSON.stringify(payload),
 });
 
-export const getDistrictBoundaries = () => apiRequest("/karnataka/boundaries");
+let boundariesPromise = null;
+export const getDistrictBoundaries = () => {
+  if (!boundariesPromise) {
+    boundariesPromise = apiRequest("/karnataka/boundaries").catch(error => {
+      boundariesPromise = null;
+      throw error;
+    });
+  }
+  return boundariesPromise;
+};
 
 const gpmPath = (district, startDate, endDate) => {
   const query = new URLSearchParams({ start_date: startDate, end_date: endDate });
