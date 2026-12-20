@@ -34,3 +34,10 @@ The bundled district geometry came from the Karnataka Government KSRSAC/K-GIS po
 
     npm run lint
     npm run build
+# Field Shift Earth and satellite map
+
+The opening CesiumJS scene uses NASA EOSDIS GIBS Terra MODIS corrected-reflectance true-color browse tiles for a daily, global satellite globe. GIBS exposes standard WMTS tiles without a client API key; this layer is a 250 m native-resolution browse product, so it is not meter-scale aerial imagery. The district map uses the same layer and caps native zoom at level 9. Tile availability depends on GIBS's dated mosaic.
+
+For higher-resolution World Imagery, configure `VITE_ARCGIS_API_KEY` in the frontend environment using a scoped ArcGIS Location Platform key authorized for basemap access. Both globe and district map use the current `ibasemaps-api.arcgis.com` World_Imagery MapServer endpoint and retain Esri/source credits. ArcGIS basemap usage is metered by tile or session; Esri currently lists 2 million free basemap tiles per month, then $0.15 per 1,000 tiles, or 1,000 free sessions then $4 per 1,000 sessions. Check the account's current plan and terms before deployment. Never commit a production key.
+
+The Earth intro plays once per browser session and includes skip, reduced-motion handling, and a replay button in the application header. District selection flies Leaflet to the selected GeoJSON feature; the map also has a Karnataka reset and fullscreen control. The locally bundled boundary collection is fetched from the existing backend API, preserving its validation/source metadata. NASA metric cards continue to use the existing backend routes and show unavailable states where the backend has no observations.

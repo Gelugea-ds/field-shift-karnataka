@@ -1,28 +1,40 @@
 
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  LayoutDashboard, Map, CloudSun, Sprout, Leaf,
-  Search, Bell, Droplets, Thermometer, Trees,
+  Map, CloudSun, Sprout, Leaf,
+  Search, Droplets, Thermometer, Trees,
   ArrowUpRight, ChevronRight, MapPin, Tractor, RefreshCw,
-  CheckCircle2, AlertTriangle
+  CheckCircle2, AlertTriangle, Maximize2, RotateCcw
 } from "lucide-react";
 
 import {
   MapContainer, TileLayer, GeoJSON, useMap
 } from "react-leaflet";
+import * as L from "leaflet";
 
 
 import "leaflet/dist/leaflet.css";
+import "./App.css";
 
 import { districts } from "./data";
+import FieldHeader from "./FieldHeader";
+import { gibsCredit, gibsTileUrl, resolveGibsDate } from "./imagery";
 import { getDistrictRecommendations, getDistrictBoundaries, getGpmDistrict, getGpmProcessStatus, processGpmDistrict,
   getSatelliteTimeseries, getSatelliteProcessStatus, processSatelliteDistrict } from "./api";
 const GpmCharts = lazy(() => import("./GpmCharts"));
 const SatelliteIndexCharts = lazy(() => import("./SatelliteIndexCharts"));
+const EarthIntro = lazy(() => import("./EarthIntro"));
+import EarthIntroBoundary from "./EarthIntroBoundary";
 import "./index.css";
 
 const norm = (s = "") =>
   s.toLowerCase().replace(/[^a-z]/g, "");
+const INTRO_SESSION_KEY = "fieldshift-cinematic-intro-v2";
+
+const introWasCompleted = () => {
+  try { return window.sessionStorage.getItem(INTRO_SESSION_KEY) === "yes"; }
+  catch { return false; }
+};
 
 // The map uses a few older spellings; translate them to the backend's district names.
 const canonicalDistrict = (name = "") => {
@@ -81,26 +93,75 @@ function hasLowSpatialCoverage(result, field) {
   );
 }
 
-function FitKarnataka() {
+const arcgisToken = import.meta.env.VITE_ARCGIS_API_KEY;
+
+function DistrictCamera({ selected, geoData, resetToken, reducedMotion }) {
   const map = useMap();
+  const resetRef = useRef(resetToken);
+  const previousSelected = useRef(selected);
+  const hasInitialView = useRef(false);
 
   useEffect(() => {
-    map.setView([15.3, 76.2], 6);
-  }, [map]);
+    if (!geoData) return;
+    if (!hasInitialView.current) {
+      hasInitialView.current = true;
+      previousSelected.current = selected;
+      map.fitBounds([[11.4, 74.0], [18.5, 78.6]], { padding: [28, 28], maxZoom: 6 });
+      return;
+    }
+    if (previousSelected.current === selected) return;
+    previousSelected.current = selected;
+    const feature = geoData?.features?.find(item => norm(canonicalDistrict(getFeatureName(item))) === norm(canonicalDistrict(selected)));
+    if (!feature) return;
+    const bounds = L.geoJSON(feature).getBounds();
+    if (reducedMotion) map.fitBounds(bounds, { padding: [42, 42], maxZoom: arcgisToken ? 10 : 8 });
+    else map.flyToBounds(bounds, { padding: [42, 42], maxZoom: arcgisToken ? 10 : 8, duration: 1.65 });
+  }, [map, selected, geoData, reducedMotion]);
+
+  useEffect(() => {
+    if (resetRef.current === resetToken) return;
+    resetRef.current = resetToken;
+    if (reducedMotion) map.fitBounds([[11.4, 74.0], [18.5, 78.6]], { padding: [28, 28], maxZoom: 6 });
+    else map.flyToBounds([[11.4, 74.0], [18.5, 78.6]], { padding: [28, 28], maxZoom: 6, duration: 1.6 });
+  }, [map, resetToken, reducedMotion]);
 
   return null;
 }
 
-function KarnatakaMap({ selected, onSelect, geoData }) {
+function KarnatakaMap({ selected, onSelect, geoData, expanded = false, reducedMotion }) {
+  const mapWrapRef = useRef(null);
+  const [resetToken, setResetToken] = useState(0);
+  const [tilesLoading, setTilesLoading] = useState(true);
+  const [tileError, setTileError] = useState(false);
+  const [imageryDate, setImageryDate] = useState(arcgisToken ? "arcgis" : "");
+  const [imageryAttempt, setImageryAttempt] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (arcgisToken) return undefined;
+    const controller = new AbortController();
+    resolveGibsDate(controller.signal).then(date => {
+      setImageryDate(date);
+      setTileError(false);
+      setTilesLoading(false);
+    }).catch(error => {
+      if (error?.name === "AbortError") return;
+      setImageryDate("");
+      setTileError(true);
+      setTilesLoading(false);
+    });
+    return () => controller.abort();
+  }, [imageryAttempt]);
   const styleFeature = (feature) => {
     const name = getFeatureName(feature);
     const active = norm(canonicalDistrict(name)) === norm(canonicalDistrict(selected));
 
     return {
-      fillColor: active ? "#16a34a" : "#d1fae5",
-      fillOpacity: active ? 0.85 : 0.62,
-      color: active ? "#14532d" : "#86a99a",
-      weight: active ? 2.5 : 1,
+      fillColor: active ? "#42ee97" : "#b5f0d2",
+      fillOpacity: active ? 0.2 : 0.035,
+      color: active ? "#7bffb4" : "#c5ead7",
+      weight: active ? 3 : 1.15,
+      opacity: active ? 1 : 0.78,
     };
   };
 
@@ -123,8 +184,9 @@ function KarnatakaMap({ selected, onSelect, geoData }) {
       mouseover: (e) => {
         e.target.setStyle({
           fillColor: "#86efac",
-          fillOpacity: 0.95,
-          weight: 2
+          fillOpacity: 0.22,
+          color: "#e2ffed",
+          weight: 2.5
         });
       },
       mouseout: (e) => {
@@ -133,22 +195,54 @@ function KarnatakaMap({ selected, onSelect, geoData }) {
     });
   };
 
+  const handleFullscreen = async () => {
+    if (!document.fullscreenElement) await mapWrapRef.current?.requestFullscreen?.();
+    else await document.exitFullscreen?.();
+    setIsFullscreen(Boolean(document.fullscreenElement));
+  };
+
+  useEffect(() => {
+    const update = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
+
   return (
-    <div className="h-[430px] w-full overflow-hidden rounded-2xl">
+    <div ref={mapWrapRef} className={`satellite-map-wrap ${expanded ? "satellite-map-large" : ""} ${isFullscreen ? "satellite-map-fullscreen" : ""}`}>
+      <div className="map-toolbar">
+        <span className={`map-imagery-label ${tileError ? "imagery-warning" : ""}`}><span className={tileError ? "" : "status-live"}/> {tileError ? "VECTOR MAP · SATELLITE OFFLINE" : arcgisToken ? "HIGH RES · WORLD IMAGERY" : "NASA SATELLITE · MODIS 250 M"}</span>
+        <div className="map-toolbar-actions">
+          {tileError && <button title="Retry satellite imagery" aria-label="Retry satellite imagery" onClick={() => { setTileError(false); setTilesLoading(true); setImageryAttempt(value => value + 1); }}><RefreshCw size={14}/><span>Retry imagery</span></button>}
+          <button title="Reset view to Karnataka" aria-label="Reset view to Karnataka" onClick={() => setResetToken(value => value + 1)}><RotateCcw size={15}/><span>Karnataka</span></button>
+          <button title={isFullscreen ? "Exit fullscreen" : "Expand map"} aria-label={isFullscreen ? "Exit fullscreen" : "Expand map"} onClick={handleFullscreen}><Maximize2 size={15}/></button>
+        </div>
+      </div>
+      {tilesLoading && !tileError && <div className="map-loading"><span className="loading-ring"/> Checking satellite imagery… district map is ready</div>}
+      {tileError && <div className="map-tile-error" role="status">Satellite imagery is unavailable. Showing the interactive district map.</div>}
       <MapContainer
         center={[15.3, 76.2]}
         zoom={6}
         minZoom={5}
-        maxZoom={11}
+        maxZoom={arcgisToken ? 18 : 9}
         scrollWheelZoom={true}
         className="h-full w-full"
+        zoomControl={true}
       >
-        <FitKarnataka />
-
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+        <DistrictCamera selected={selected} geoData={geoData} resetToken={resetToken} reducedMotion={reducedMotion}/>
+        {!tileError && (arcgisToken || imageryDate) && <TileLayer
+          key={arcgisToken ? `arcgis-imagery-${imageryAttempt}` : `nasa-modis-${imageryDate}-${imageryAttempt}`}
+          attribution={arcgisToken ? "Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community" : gibsCredit}
+          url={arcgisToken
+            ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisToken)}`
+            : gibsTileUrl(imageryDate)}
+          maxNativeZoom={arcgisToken ? 18 : 9}
+          maxZoom={arcgisToken ? 18 : 9}
+          eventHandlers={{
+            loading: () => setTilesLoading(true),
+            load: () => { setTilesLoading(false); setTileError(false); },
+            tileerror: () => { setTilesLoading(false); setTileError(true); },
+          }}
+        />}
 
         {geoData && (
           <GeoJSON
@@ -159,6 +253,7 @@ function KarnatakaMap({ selected, onSelect, geoData }) {
           />
         )}
       </MapContainer>
+      <div className="map-provider-credit">{arcgisToken ? "Esri World Imagery · usage subject to ArcGIS Location Platform terms" : imageryDate ? `${gibsCredit} · verified tile date ${imageryDate}` : "NASA EOSDIS GIBS · imagery date being checked"}</div>
     </div>
   );
 }
@@ -184,8 +279,33 @@ function StatCard({ title, value, unit, icon: Icon, color, description }) {
   );
 }
 
+function DistrictMetric({ label, value, unit, source, series = [] }) {
+  const available = value !== null && value !== undefined && value !== "";
+  const display = !available ? "Unavailable" : typeof value === "number" ? Number(value).toFixed(2) : value;
+  const validSeries = series.filter(Number.isFinite);
+  const low = Math.min(...validSeries);
+  const high = Math.max(...validSeries);
+  const points = validSeries.map((item, index) => {
+    const x = validSeries.length > 1 ? 2 + index * 96 / (validSeries.length - 1) : 50;
+    const y = high === low ? 12 : 21 - (item - low) / (high - low) * 18;
+    return `${x},${y}`;
+  }).join(" ");
+  return <div className={`district-metric ${available ? "has-observation" : ""}`}>
+    <span>{label}</span><strong>{display}{available && unit ? <small> {unit}</small> : null}</strong>{validSeries.length > 1 && <svg className="district-sparkline" viewBox="0 0 100 24" aria-label={`${label} observation trend`} role="img"><polyline points={points}/></svg>}<p>{source}</p>
+  </div>;
+}
+
 function App() {
-  const [activePage, setActivePage] = useState("Overview");
+  const [showIntro, setShowIntro] = useState(() => !introWasCompleted());
+  const [introTransitioning, setIntroTransitioning] = useState(false);
+  const [introBoundaryKey, setIntroBoundaryKey] = useState(0);
+  const [replayKey, setReplayKey] = useState(0);
+  const earthSceneRef = useRef(null);
+  const [earthImageryStatus, setEarthImageryStatus] = useState("loading");
+  const introTransitionTimer = useRef(null);
+  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+  const [activePage, setActivePage] = useState("District Explorer");
+  const [districtCardOpen, setDistrictCardOpen] = useState(true);
   const [selectedName, setSelectedName] = useState("Mysuru");
   const [search, setSearch] = useState("");
   const [geoData, setGeoData] = useState(null);
@@ -217,6 +337,50 @@ function App() {
   const [satelliteProcessing, setSatelliteProcessing] = useState({ modis: false, smap: false });
   const [satelliteProgress, setSatelliteProgress] = useState({ modis: null, smap: null });
   const [satelliteErrors, setSatelliteErrors] = useState({ modis: "", smap: "" });
+
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReducedMotion(query.matches);
+    query.addEventListener?.("change", update);
+    return () => query.removeEventListener?.("change", update);
+  }, []);
+
+  const finishIntro = useCallback(() => {
+    if (!showIntro || introTransitioning) return;
+    try { window.sessionStorage.setItem(INTRO_SESSION_KEY, "yes"); } catch { /* session storage can be blocked */ }
+    setIntroTransitioning(true);
+    introTransitionTimer.current = window.setTimeout(() => {
+      setShowIntro(false);
+      setIntroTransitioning(false);
+      introTransitionTimer.current = null;
+    }, reducedMotion ? 30 : 1050);
+  }, [showIntro, introTransitioning, reducedMotion]);
+
+  useEffect(() => () => window.clearTimeout(introTransitionTimer.current), []);
+
+  const replayIntro = () => {
+    window.clearTimeout(introTransitionTimer.current);
+    try { window.sessionStorage.removeItem(INTRO_SESSION_KEY); } catch { /* session storage can be blocked */ }
+    setIntroTransitioning(false);
+    setActivePage("District Explorer");
+    setShowIntro(true);
+    setReplayKey(value => value + 1);
+  };
+
+  const retryIntroBoundary = () => {
+    window.clearTimeout(introTransitionTimer.current);
+    setIntroTransitioning(false);
+    setIntroBoundaryKey(value => value + 1);
+    setShowIntro(true);
+  };
+
+  const startIntoDashboard = () => {
+    if (showIntro) {
+      const result = earthSceneRef.current?.startKarnatakaFlight({ fast: true });
+      if (!result) finishIntro();
+    }
+    else earthSceneRef.current?.resetToKarnataka();
+  };
 
   const selected = districts.find(
     d => d.name === selectedName
@@ -357,6 +521,7 @@ function App() {
   const navigate = (page) => {
     setActivePage(page);
     setSearch("");
+    if (showIntro) startIntoDashboard();
   };
 
   const invalidateRecommendations = () => {
@@ -373,6 +538,8 @@ function App() {
     setGpmDataLoading(true);
     setFarmer(prev => ({ ...prev, district: name }));
     setSatelliteResults({ modis: null, smap: null });
+    setDistrictCardOpen(true);
+    if (showIntro) startIntoDashboard();
   };
 
   const updateFarmer = (field, value) => {
@@ -412,14 +579,6 @@ function App() {
     }
   };
 
-  const menu = [
-    { name: "Overview", icon: LayoutDashboard },
-    { name: "District Explorer", icon: Map },
-    { name: "Climate Intelligence", icon: CloudSun },
-    { name: "Farmer Profile", icon: Tractor },
-    { name: "Rotation Planner", icon: Sprout },
-  ];
-
   const renderOverview = () => (
     <>
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -449,11 +608,35 @@ function App() {
         />
         <StatCard
           title="Vegetation index"
-          value={apiResult?.district === selectedName ? apiResult.features?.modis_ndvi ?? "Unavailable" : "Unavailable"}
+          value={latestObservation(currentSatellite("modis"), "ndvi", true)?.ndvi ?? (satelliteLoading.modis ? "Loading…" : hasLowSpatialCoverage(currentSatellite("modis"), "ndvi") ? "Insufficient coverage" : "Unavailable")}
           unit="NDVI"
           icon={Trees}
           color="purple"
-          description={apiResult?.district === selectedName && apiResult.features?.modis_ndvi != null ? "Processed MODIS raster" : "Satellite raster not configured"}
+          description={latestObservation(currentSatellite("modis"), "ndvi", true) ? `NASA MODIS MOD13Q1 · ${latestObservation(currentSatellite("modis"), "ndvi", true).date} · 100% spatial coverage` : "NASA MODIS MOD13Q1 · full-coverage composite required"}
+        />
+        <StatCard
+          title="Surface soil moisture"
+          value={latestReliableSmapObservation(currentSatellite("smap"))?.soil_moisture_m3_m3 ?? (satelliteLoading.smap ? "Loading…" : "Unavailable")}
+          unit="m³/m³"
+          icon={Droplets}
+          color="purple"
+          description={latestReliableSmapObservation(currentSatellite("smap")) ? `NASA SMAP SPL3SMP_E · ${latestReliableSmapObservation(currentSatellite("smap")).date}` : "NASA SMAP · coverage-qualified observations only"}
+        />
+        <StatCard
+          title="Land surface temperature / ET"
+          value="Unavailable"
+          unit="ECOSTRESS"
+          icon={CloudSun}
+          color="orange"
+          description="No validated ECOSTRESS backend series is configured for this district."
+        />
+        <StatCard
+          title="Elevation"
+          value="Unavailable"
+          unit="SRTM"
+          icon={Map}
+          color="blue"
+          description="No district SRTM elevation summary is exposed by the current backend."
         />
       </div>
 
@@ -491,6 +674,8 @@ function App() {
               selected={selectedName}
               onSelect={selectDistrict}
               geoData={geoData}
+              expanded
+              reducedMotion={reducedMotion}
             />
           )}
 
@@ -550,79 +735,74 @@ function App() {
         </section>
       </div>
 
-      <section className="panel mt-5">
-        <h2 className="section-title">Historical district charts</h2>
-        <p className="mt-2 text-sm text-gray-600">Historical monthly observations are not yet available as a district time series. Submit a profile to see NASA POWER aggregates for the selected date range; no illustrative chart values are shown.</p>
-      </section>
+      <div className="mt-5 grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <section className="panel">
+          <h2 className="section-title">MODIS vegetation signal</h2>
+          <p className="section-subtitle">MOD13Q1 · observations in selected window</p>
+          {currentSatellite("modis")?.observations?.some(row => row.ndvi != null) ? <Suspense fallback={<p className="mt-5 text-xs text-gray-500">Loading chart…</p>}><SatelliteIndexCharts observations={currentSatellite("modis").observations} field="ndvi" label="MODIS NDVI" color="#4de0b4"/></Suspense> : <p className="mt-5 rounded-lg bg-gray-50 p-4 text-xs text-gray-500">No usable NDVI observations are available for this district and date range.</p>}
+        </section>
+        <section className="panel">
+          <h2 className="section-title">Surface moisture</h2>
+          <p className="section-subtitle">SMAP SPL3SMP_E · coverage-qualified values</p>
+          {currentSatellite("smap")?.observations?.some(row => row.soil_moisture_m3_m3 != null) ? <Suspense fallback={<p className="mt-5 text-xs text-gray-500">Loading chart…</p>}><SatelliteIndexCharts observations={currentSatellite("smap").observations} field="soil_moisture_m3_m3" label="SMAP moisture" color="#69cce7"/></Suspense> : <p className="mt-5 rounded-lg bg-gray-50 p-4 text-xs text-gray-500">No coverage-qualified SMAP observations are available for this district and date range.</p>}
+        </section>
+        <section className="panel">
+          <h2 className="section-title">Precipitation record</h2>
+          <p className="section-subtitle">GPM IMERG Final · daily district mean</p>
+          {currentGpmResult?.observations?.length ? <Suspense fallback={<p className="mt-5 text-xs text-gray-500">Loading chart…</p>}><GpmCharts observations={currentGpmResult.observations} showDaily/></Suspense> : <p className="mt-5 rounded-lg bg-gray-50 p-4 text-xs text-gray-500">No GPM observations are available for this district and date range.</p>}
+        </section>
+      </div>
     </>
   );
 
   const renderExplorer = () => (
-    <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-      <section className="panel xl:col-span-2">
-        <h2 className="section-title">Karnataka District Explorer</h2>
-        <p className="section-subtitle mb-5">
-          Search or click a district on the map.
-        </p>
+    (() => {
+      const districtResult = apiResult?.district === selectedName ? apiResult : null;
+      const gpm = currentGpmResult?.data_status === "available" || currentGpmResult?.data_status === "cached" ? currentGpmResult : null;
+      const modis = latestObservation(currentSatellite("modis"), "ndvi", true);
+      const smap = latestReliableSmapObservation(currentSatellite("smap"));
+      const gpmSeries = gpm?.observations?.map(row => row.mean_precipitation_mm_day).filter(Number.isFinite) || [];
+      const smapSeries = currentSatellite("smap")?.observations?.map(row => row.soil_moisture_m3_m3).filter(Number.isFinite) || [];
+      const modisSeries = currentSatellite("modis")?.observations?.map(row => row.ndvi).filter(Number.isFinite) || [];
+      const powerRain = districtResult?.features?.rainfall_total_mm;
+      const rainfall = gpm?.period_total_precipitation_mm ?? powerRain;
+      const rainfallSource = gpm ? `NASA GPM IMERG Final · ${gpm.start_date} to ${gpm.end_date}` : powerRain != null ? `NASA POWER · ${districtResult.period?.start || dateStart} to ${districtResult.period?.end || dateEnd}` : "NASA GPM / POWER · unavailable for this selection";
+      const feeds = [
+        ["POWER", districtResult ? "API RESPONSE" : "NOT LOADED"],
+        ["MODIS", currentSatellite("modis")?.data_status?.toUpperCase() || (satelliteLoading.modis ? "CHECKING" : "UNAVAILABLE")],
+        ["SMAP", currentSatellite("smap")?.data_status?.toUpperCase() || (satelliteLoading.smap ? "CHECKING" : "UNAVAILABLE")],
+        ["GPM", gpm?.data_status?.toUpperCase() || (gpmDataLoading ? "CHECKING" : "UNAVAILABLE")],
+      ];
+      const recommendations = districtResult?.crop_recommendations || [];
 
-        {geoData && (
-          <KarnatakaMap
-            selected={selectedName}
-            onSelect={selectDistrict}
-            geoData={geoData}
-          />
-        )}
-
-        {geoError && <p className="text-sm text-red-600">{geoError}</p>}
-        {!geoData && !geoError && <p>Loading map...</p>}
-
-        <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {filteredDistricts.map(d => (
-            <button
-              key={d.name}
-              onClick={() => selectDistrict(d.name)}
-              className={`rounded-lg border p-3 text-left text-sm transition ${
-                selectedName === d.name
-                  ? "border-green-600 bg-green-50 font-semibold text-green-800"
-                  : "border-gray-100 hover:border-green-300"
-              }`}
-            >
-              {d.name}
-            </button>
-          ))}
+      return <section className="explorer-workspace same-scene-explorer">
+        <div className="explorer-heading"><div><p className="field-eyebrow"><span>LIVE DISTRICT GRID</span><i/> KARNATAKA / 31 BOUNDARIES</p><h2>Explore the field signal.</h2><p>Choose a district on the satellite view, from search, or from the selector.</p></div><div className="explorer-data-state"><span className={geoData ? "status-live" : ""}/>{geoData ? `${geoData.features?.length || 31} DISTRICT GEOMETRIES` : geoError ? "BOUNDARIES UNAVAILABLE" : "LOADING BOUNDARIES"}</div></div>
+        <div className="scene-mission-card">
+          {!geoData && <div className="explorer-map-loading">{geoError || "Loading Karnataka district boundaries…"}</div>}
+          <div className="explorer-search-box">
+            <Search size={16}/><input value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && filteredDistricts[0]) { selectDistrict(filteredDistricts[0].name); setSearch(""); } }} placeholder="Find a Karnataka district" aria-label="Search Karnataka districts"/>
+            {search && <button aria-label="Clear district search" onClick={() => setSearch("")}>×</button>}
+            {search && <div className="explorer-search-results">{filteredDistricts.slice(0, 6).map(item => <button key={item.name} onClick={() => { selectDistrict(item.name); setSearch(""); }}>{item.name}<ChevronRight size={14}/></button>)}{filteredDistricts.length === 0 && <span>No matching district</span>}</div>}
+          </div>
+          <label className="scene-district-picker"><span>ACTIVE DISTRICT</span><select value={selectedName} onChange={event => selectDistrict(event.target.value)}>{districts.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>
+          <div className="scene-map-tools"><span className="scene-boundary-status"><i className={geoData ? "status-live" : ""}/>{geoData ? `${geoData.features?.length || 31} BOUNDARIES` : geoError ? "BOUNDARIES OFFLINE" : "BOUNDARIES LOADING"}</span><button onClick={() => earthSceneRef.current?.resetToKarnataka()}><MapPin size={14}/> Reset view</button></div>
         </div>
-      </section>
-
-      <section className="panel">
-        <h2 className="section-title">Find a district</h2>
-        <div className="relative mt-4">
-          <Search className="absolute left-3 top-3 text-gray-400" size={18}/>
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search districts..."
-            className="input-field pl-10"
-          />
-        </div>
-        <div className="mt-4 max-h-72 space-y-1 overflow-y-auto">
-          {filteredDistricts.map(d => (
-            <button
-              key={d.name}
-              onClick={() => selectDistrict(d.name)}
-              className="flex w-full justify-between rounded-lg p-3 text-left text-sm hover:bg-green-50"
-            >
-              {d.name}
-              <ChevronRight size={16} className="text-gray-400"/>
-            </button>
-          ))}
-        </div>
-        <div className="mt-5 rounded-xl bg-green-50 p-4">
-          <p className="text-xs text-green-700">Selected district</p>
-          <h3 className="mt-1 text-xl font-bold">{selected.name}</h3>
-          <p className="mt-2 text-sm text-gray-600">Local district context is unavailable until verified data is configured.</p>
-        </div>
-      </section>
-    </div>
+        {!districtCardOpen && <button className="district-card-reopen" onClick={() => setDistrictCardOpen(true)}><MapPin size={15}/> District details</button>}
+          {districtCardOpen && <aside className="district-info-card" aria-label={`${selected.name} district information`}>
+            <div className="district-card-top"><div><span className="card-kicker">ACTIVE DISTRICT · KARNATAKA</span><h3>{selected.name}</h3><p><MapPin size={13}/> {selected.name}, Karnataka, India</p></div><button className="district-card-close" title="Collapse district details" aria-label="Collapse district details" onClick={() => setDistrictCardOpen(false)}>×</button></div>
+            <div className="district-metric-grid">
+              <DistrictMetric label="Temperature" value={districtResult?.features?.mean_temperature_c} unit="°C" source={districtResult ? `NASA POWER · ${districtResult.period?.start || dateStart} — ${districtResult.period?.end || dateEnd}` : "NASA POWER · unavailable"}/>
+              <DistrictMetric label="Rainfall" value={rainfall} unit="mm" source={rainfallSource} series={gpmSeries}/>
+              <DistrictMetric label="Soil moisture" value={smap?.soil_moisture_m3_m3} unit="m³/m³" source={smap ? `NASA SMAP · ${smap.date} · ${smap.spatial_coverage_percentage ?? "—"}% coverage` : "NASA SMAP · no coverage-qualified observation"} series={smapSeries}/>
+              <DistrictMetric label="Vegetation" value={modis?.ndvi} unit="NDVI" source={modis ? `NASA MODIS · ${modis.date} · ${modis.spatial_coverage_percentage ?? "—"}% coverage` : "NASA MODIS · no full-coverage composite"} series={modisSeries}/>
+            </div>
+            <div className="district-feed-block"><span className="card-kicker">DATA AVAILABILITY</span><div className="district-feed-list">{feeds.map(([name, status]) => <span key={name}><i className={status === "AVAILABLE" || status === "CACHED" || status === "API RESPONSE" ? "feed-dot is-live" : "feed-dot"}/>{name}<b>{status}</b></span>)}<span><i className="feed-dot"/>ECOSTRESS<b>NOT EXPOSED BY API</b></span><span><i className="feed-dot"/>SRTM<b>NOT EXPOSED BY API</b></span><span><i className="feed-dot"/>GAEZ<b>NOT EXPOSED BY API</b></span></div></div>
+            <div className="district-crop-block"><span className="card-kicker">CROP SIGNAL</span>{recommendations.length ? <><p className="crop-prototype-label">Prototype recommendations · verify locally</p><div className="district-crop-list">{recommendations.slice(0, 2).map((crop, index) => { const score = crop.score ?? crop.suitability_score; return <span key={crop.crop || crop.name || crop.crop_name || index}><Sprout size={14}/>{crop.crop || crop.name || crop.crop_name || "Recommendation"}<b>{score != null ? `${score} / 100` : "Score unavailable"}</b></span>; })}</div></> : <p className="district-unavailable">No recommendation response for this district and date window.</p>}</div>
+            <p className="district-card-note">Unavailable values are not estimated. Dates and sources are shown with each observation.</p>
+          </aside>}
+        <div className="scene-observation-strip"><span><i/> NASA EARTH OBSERVATION</span><span>WINDOW {dateStart} — {dateEnd}</span><span>{geoData ? "District geometry ready" : "District geometry loading"}</span></div>
+      </section>;
+    })()
   );
 
   const renderClimate = () => (
@@ -1136,122 +1316,36 @@ function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f5f8f5] text-gray-800">
-      <aside className="sidebar">
-        <div className="flex items-center gap-3 px-5 py-7">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-600 text-white">
-            <Sprout size={25}/>
-          </div>
+    <div className="field-app-shell">
+      <FieldHeader activePage={activePage} onNavigate={navigate} selectedName={selectedName} onSelectDistrict={selectDistrict} dataStatus={geoData ? "BOUNDARIES READY" : geoError ? "DATA OFFLINE" : "CONNECTING"} imageryStatus={earthImageryStatus} dataOnline={Boolean(geoData)} intro={showIntro} onSkip={startIntoDashboard} onReplay={replayIntro}/>
+      <div className={`field-dashboard scene-dashboard ${showIntro && !introTransitioning ? "dashboard-awaiting-flight" : ""} ${introTransitioning ? "dashboard-reveal" : ""}`}>
+      <div className="dashboard-ambient" aria-hidden="true"/>
+      <main className="field-main">
+        <section className="field-page-heading">
           <div>
-            <h1 className="text-lg font-bold tracking-tight">AgroVision</h1>
-            <p className="text-xs text-gray-400">Karnataka Intelligence</p>
+            <p className="field-eyebrow"><span>MISSION CONTROL</span><i/> KARNATAKA SECTOR 29</p>
+            <h1>{activePage === "Overview" ? "Land intelligence, in focus." : activePage}</h1>
+            <p className="field-subheading">Satellite observations and farm decision support for <strong>{selected.name}</strong>.</p>
           </div>
-        </div>
+          <div className="mission-coordinate-card"><span className="coordinate-icon"><MapPin size={17}/></span><div><small>ACTIVE DISTRICT</small><strong>{selected.name}</strong></div><span className="coordinate-rule"/><span className="coordinate-state">KARNATAKA<br/>INDIA</span></div>
+        </section>
 
-        <p className="px-5 pb-3 text-[10px] font-bold uppercase tracking-[0.18em] text-gray-400">
-          Workspace
-        </p>
+        <section className="field-data-ribbon" aria-label="Earth data status">
+          <div><span className="ribbon-label">BOUNDARIES</span><strong>{geoData ? `${geoData.district_count || geoData.features?.length || 31} DISTRICTS READY` : geoError ? "UNAVAILABLE" : "LOADING"}</strong></div>
+          <div><span className="ribbon-label">NASA GPM IMERG</span><strong>{gpmDataLoading ? "CHECKING" : currentGpmResult?.data_status?.toUpperCase() || "NO SUMMARY"}</strong></div>
+          <div><span className="ribbon-label">NASA MODIS + SMAP</span><strong>{satelliteLoading.modis || satelliteLoading.smap ? "CHECKING" : "OBSERVATIONS CHECKED"}</strong></div>
+          <div className="ribbon-period"><span className="ribbon-label">ANALYSIS WINDOW</span><strong>{dateStart} — {dateEnd}</strong></div>
+        </section>
 
-        <nav className="space-y-1 px-3">
-          {menu.map(item => {
-            const Icon = item.icon;
-            const active = activePage === item.name;
-
-            return (
-              <button
-                key={item.name}
-                onClick={() => navigate(item.name)}
-                className={`nav-item ${active ? "nav-active" : ""}`}
-              >
-                <Icon size={19}/>
-                {item.name}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="mt-auto p-4">
-          <div className="rounded-xl bg-[#173c2b] p-4 text-white">
-            <Leaf size={22} className="mb-3 text-green-300"/>
-            <p className="text-sm font-semibold">Climate-smart farming</p>
-            <p className="mt-2 text-xs leading-5 text-green-100/70">
-              Using Earth observations to explore resilient farming strategies.
-            </p>
-          </div>
-          <p className="mt-4 text-center text-[10px] text-gray-400">
-            NASA Space Apps Challenge · Prototype
-          </p>
-        </div>
-      </aside>
-
-      <main className="main-content">
-        <header className="topbar">
-          <div>
-            <p className="text-xs text-gray-400">Karnataka / Workspace</p>
-            <h1 className="mt-1 text-xl font-bold text-gray-900">
-              {activePage}
-            </h1>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden rounded-full bg-green-50 px-3 py-2 text-xs font-semibold text-green-700 sm:block">
-              <span className="mr-2 inline-block h-2 w-2 rounded-full bg-green-500"/>
-              Demo mode
-            </span>
-            <button className="rounded-xl border border-gray-200 bg-white p-2.5 text-gray-500">
-              <Bell size={19}/>
-            </button>
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-green-100 font-bold text-green-800">
-              AV
-            </div>
-          </div>
-        </header>
-
-        <div className="page-container">
-          <div className="mb-6 rounded-2xl bg-gradient-to-r from-[#123d2b] to-[#28764b] p-6 text-white md:p-8">
-            <div className="max-w-2xl">
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-green-200">
-                NASA Earth observation · Karnataka
-              </p>
-              <h2 className="mt-3 text-2xl font-bold md:text-3xl">
-                Smarter agriculture starts with better data.
-              </h2>
-              <p className="mt-3 text-sm leading-6 text-green-100/80">
-                Explore climate patterns, environmental indicators and
-                crop rotation strategies across Karnataka's districts.
-              </p>
-              <button
-                onClick={() => navigate("District Explorer")}
-                className="mt-5 rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-green-900 hover:bg-green-50"
-              >
-                Explore Karnataka <ArrowUpRight size={16} className="ml-2 inline"/>
-              </button>
-            </div>
-          </div>
-
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="font-bold text-gray-900">
-                {activePage === "Overview" ? "Agricultural overview" : activePage}
-              </h2>
-              <p className="mt-1 text-xs text-gray-500">
-                Selected district: {selected.name}
-              </p>
-            </div>
-            <span className="text-xs text-gray-400">
-              {apiResult ? `NASA POWER ${apiResult.data_sources?.climate || "period aggregate"} · ${apiResult.period?.start} to ${apiResult.period?.end}` : "Climate: unavailable · submit a profile for period aggregates"}
-            </span>
-          </div>
-
+        <div className="field-page-content">
           {pages[activePage]()}
           {activePage === "Farmer Profile" && renderApiResults()}
         </div>
-
-        <footer className="px-6 py-6 text-center text-xs text-gray-400">
-          Karnataka AgroVision · NASA POWER period summaries appear after a successful request.
-          <br/>
-          Satellite layers are unavailable until processed rasters are configured. Recommendations are prototype decision support and require local agronomist verification.
-        </footer>
       </main>
+
+      <footer className="field-footer"><span>FIELD SHIFT / EARTH SYSTEMS</span><span>Backend observations retain source and availability labels. Crop and rotation rankings are prototype decision support.</span><button onClick={replayIntro}>REPLAY ORBITAL APPROACH <ArrowUpRight size={13}/></button></footer>
+      </div>
+      <EarthIntroBoundary key={introBoundaryKey} onContinue={finishIntro} onRetry={retryIntroBoundary}><Suspense fallback={<div className="earth-intro-loading"><span className="loading-ring"/> Initializing Earth systems…</div>}><EarthIntro ref={earthSceneRef} mode={showIntro ? introTransitioning ? "transition" : "intro" : "dashboard"} replayKey={replayKey} selectedDistrict={selectedName} onDistrictSelect={selectDistrict} onImageryStatus={setEarthImageryStatus} onComplete={finishIntro} reducedMotion={reducedMotion} geoData={geoData}/></Suspense></EarthIntroBoundary>
     </div>
   );
 }

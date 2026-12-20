@@ -15,9 +15,9 @@ export default function GpmCharts({ observations = [], powerObservations = [], s
       <div className="h-72">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={gpmRows} margin={{ top: 8, right: 16, left: 0, bottom: 12 }}>
-            <CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="date" tick={{ fontSize: 10 }}/>
-            <YAxis unit=" mm/day"/><Tooltip formatter={value => value == null ? ["Unavailable", "GPM IMERG Final"] : [`${value} mm/day`, "GPM IMERG Final"]}/>
-            <Line type="monotone" dataKey="mean_precipitation_mm_day" name="GPM IMERG Final" stroke="#2563eb" dot={false} connectNulls={false}/>
+            <CartesianGrid stroke="#203844" strokeDasharray="3 5"/><XAxis dataKey="date" tick={{ fontSize: 9, fill: "#829aa7" }} axisLine={{ stroke: "#29414d" }} tickLine={false}/>
+            <YAxis unit=" mm/day" tick={{ fontSize: 9, fill: "#829aa7" }} axisLine={false} tickLine={false}/><Tooltip contentStyle={{ background: "#0d1b27", border: "1px solid #294752", borderRadius: 8, color: "#e7f2f5" }} formatter={value => value == null ? ["Unavailable", "GPM IMERG Final"] : [`${value} mm/day`, "GPM IMERG Final"]}/>
+            <Line type="monotone" dataKey="mean_precipitation_mm_day" name="GPM IMERG Final" stroke="#62cce5" strokeWidth={2} dot={false} connectNulls={false}/>
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -26,10 +26,10 @@ export default function GpmCharts({ observations = [], powerObservations = [], s
       <h3 className="mb-2 font-semibold">Daily precipitation comparison · {matched.length} matched days</h3>
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={matched}>
-          <CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="date" tick={{ fontSize: 10 }}/>
-          <YAxis unit=" mm/day"/><Tooltip/><Legend/>
-          <Line type="monotone" dataKey="gpm" name="GPM IMERG Final" stroke="#2563eb" dot={false}/>
-          <Line type="monotone" dataKey="power" name="NASA POWER" stroke="#ea580c" dot={false}/>
+          <CartesianGrid stroke="#203844" strokeDasharray="3 5"/><XAxis dataKey="date" tick={{ fontSize: 9, fill: "#829aa7" }} axisLine={{ stroke: "#29414d" }} tickLine={false}/>
+          <YAxis unit=" mm/day" tick={{ fontSize: 9, fill: "#829aa7" }} axisLine={false} tickLine={false}/><Tooltip contentStyle={{ background: "#0d1b27", border: "1px solid #294752", borderRadius: 8, color: "#e7f2f5" }}/><Legend wrapperStyle={{ color: "#9eb5bf", fontSize: 10 }}/>
+          <Line type="monotone" dataKey="gpm" name="GPM IMERG Final" stroke="#62cce5" dot={false}/>
+          <Line type="monotone" dataKey="power" name="NASA POWER" stroke="#4de0b4" dot={false}/>
         </LineChart>
       </ResponsiveContainer>
     </div>}
