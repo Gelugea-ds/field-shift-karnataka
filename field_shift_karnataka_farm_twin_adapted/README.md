@@ -5,20 +5,20 @@ Field Shift remains the existing React/Vite frontend plus FastAPI backend. It is
 ## Project folders
 
 - Backend: field_shift_correct_backend
-- Frontend: C:\Users\Argha Maity\Downloads\fieldshift_integrated_frontend\fieldshift_work
+- Frontend: `D:\nasa\fieldshift_integrated_frontend\fieldshift_work`
 - Vite proxies /api to http://127.0.0.1:8000.
 
 ## Start the application (Windows PowerShell)
 
 Terminal 1:
 
-    cd "C:\Users\Argha Maity\Downloads\field_shift_karnataka_farm_twin_adapted\field_shift_correct_backend"
+    cd "D:\nasa\field_shift_karnataka_farm_twin_adapted\field_shift_correct_backend"
     ..\.venv\Scripts\Activate.ps1
     uvicorn app:app --reload --host 127.0.0.1 --port 8000
 
 Terminal 2:
 
-    cd "C:\Users\Argha Maity\Downloads\fieldshift_integrated_frontend\fieldshift_work"
+    cd "D:\nasa\fieldshift_integrated_frontend\fieldshift_work"
     npm install
     npm run dev
 
@@ -27,7 +27,7 @@ Health/API docs: http://127.0.0.1:8000/health and http://127.0.0.1:8000/docs.
 ## Data and provenance status
 
 - NASA POWER Daily API remains operational for live climate queries with a 12-hour successful-response cache. District climate is coarse grid-cell sampling, not station observations.
-- GPM IMERG Final V07 now has a backend acquisition, district statistics, processed-summary cache, API endpoints, Climate Intelligence cards/charts, and recommendation support. This workspace has no configured Earthdata credentials or verified granules, so actual GPM measurements remain unavailable until credentials are set and a request is processed. Early/Late data are never substituted.
+- GPM IMERG Final V07 has a backend acquisition pipeline, district statistics, processed-summary cache, API endpoints, and Climate Intelligence cards/charts. It is informational evidence and does not affect crop or rotation rankings because the seasonal crop-water catalogue values are not locally validated. The workspace has a processed Mysuru 2025-09-20 through 2025-09-26 Final Run cache from seven locally downloaded granules (100% temporal and spatial coverage; 17.912 mm district-period total). This is cached data, not a new live download in the current verification run. Early/Late data are never substituted.
 - SMAP, MODIS, ECOSTRESS, SRTM and GAEZ have discovery/download/processing or raster sampling support but no actual processed datasets are bundled.
 - The frontend no longer uses its old illustrative monthly charts or static district climate/crop facts. It has unavailable states until corresponding measurements exist.
 - The local KSRSAC/K-GIS district layer contains all 31 expected names, including Vijayanagara, and passed geometry, WGS84 extent and overlap checks. Recommendations and map requests use it first; NIC admin2024 is a retried, timeout-bounded fallback.
@@ -45,13 +45,13 @@ GPM endpoints: `GET /satellite/gpm/status`, `GET /satellite/gpm/metadata`, `GET 
 
 Backend:
 
-    cd "C:\Users\Argha Maity\Downloads\field_shift_karnataka_farm_twin_adapted\field_shift_correct_backend"
-    ..\.venv\Scripts\python.exe -m compileall -q .
-    ..\.venv\Scripts\python.exe -m pytest -q
+    cd "D:\nasa\field_shift_karnataka_farm_twin_adapted\field_shift_correct_backend"
+    python -m compileall -q .
+    python -m pytest -q
 
 Frontend:
 
-    cd "C:\Users\Argha Maity\Downloads\fieldshift_integrated_frontend\fieldshift_work"
+    cd "D:\nasa\fieldshift_integrated_frontend\fieldshift_work"
     npm run lint
     npm run build
 

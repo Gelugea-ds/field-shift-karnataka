@@ -6,13 +6,13 @@ The existing React/Vite dashboard uses the FastAPI backend via the shared src/ap
 
 Terminal 1:
 
-    cd "C:\Users\Argha Maity\Downloads\field_shift_karnataka_farm_twin_adapted\field_shift_correct_backend"
+    cd "D:\nasa\field_shift_karnataka_farm_twin_adapted\field_shift_correct_backend"
     ..\.venv\Scripts\Activate.ps1
     uvicorn app:app --reload
 
 Terminal 2:
 
-    cd "C:\Users\Argha Maity\Downloads\fieldshift_integrated_frontend\fieldshift_work"
+    cd "D:\nasa\fieldshift_integrated_frontend\fieldshift_work"
     npm install
     npm run dev
 
@@ -22,9 +22,9 @@ The profile submits district, soil type/pH, irrigation, season, priorities, and 
 
 GPM uses NASA IMERG Final daily V07 (`GPM_3IMERGDF`, DOI `10.5067/GPM/IMERGDF/DAY/07`), variable `precipitation`, native units mm/day. Configure backend-only `EARTHDATA_TOKEN` or `EARTHDATA_USERNAME` + `EARTHDATA_PASSWORD` in the backend `.env`. Credentials never enter the Vite application. The backend discovers granules through CMR, asks NASA Harmony/HOSS for the variable and bounding-box subset, and clips valid grid cells to the selected district; final-run latency means recent dates may not be available. Missing dates are displayed as gaps, not zero.
 
-The recommendation engine keeps NASA POWER and GPM totals separate. When a matching GPM cache meets 80% temporal and mean spatial coverage and the selected dates fit the chosen crop season, it uses GPM as the water-score rainfall input instead of POWER. Otherwise it uses POWER (or a configured legacy seasonal GPM raster). The products are not double-counted or treated as independent evidence. Their comparison is not ground validation.
+GPM summaries are displayed as informational evidence and do not affect crop or rotation scores. The backend excludes GPM totals and configured seasonal GPM rasters from scoring because the catalogue water needs are indicative and the requested period may not represent a full growing season. NASA POWER remains the rainfall input to the prototype score. The products stay separate, and their comparison is not ground validation.
 
-No hardcoded rainfall, temperature, NDVI, soil moisture, monthly charts, district crop facts, or rotation plans are presented as observations. SMAP, MODIS and ECOSTRESS observations remain unavailable until actual QA-screened data are processed and configured.
+No hardcoded rainfall, temperature, NDVI, soil moisture, monthly charts, district crop facts, or rotation plans are presented as observations. MODIS and SMAP cards use only QA-screened backend summaries; local cached summaries cover some districts and periods, so other district/date requests can still be unavailable. ECOSTRESS remains unavailable unless a validated raster is configured.
 
 Returned crop cards show the score, catalogue seasonal water estimate, evidence coverage, risks, and prototype warning. Evidence coverage describes available data, not scientific accuracy. Crop parameter values remain unsourced/indicative prototype entries; all recommendations require local agronomist verification.
 

@@ -5,7 +5,7 @@ YYYYMMDD to a numeric value. Values marked <= -900 are treated as missing.
 """
 from __future__ import annotations
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from statistics import mean
 
 
@@ -48,11 +48,16 @@ def analyze_daily_parameters(parameters: dict, dry_day_threshold_mm: float = 1.0
             monthly[d.month].append(p); annual[d.year].append(p); daily_rain.append((d,p))
     annual_totals={str(y):round(sum(v),2) for y,v in annual.items()}
     monthly_climatology={str(m):round(mean(v),2) for m,v in monthly.items() if v}
-    longest=0; current=0
-    for _,p in sorted(daily_rain):
+    longest=0; current=0; previous_date=None
+    for day,p in sorted(daily_rain):
+        # A gap in valid observations breaks the run. Missing dates cannot be
+        # assumed dry simply because the next available observation is dry.
+        if previous_date is not None and day-previous_date != timedelta(days=1):
+            current=0
         if p < dry_day_threshold_mm:
             current+=1; longest=max(longest,current)
         else: current=0
+        previous_date=day
     years=sorted(annual)
     annual_values=[sum(annual[y]) for y in years]
     monthly_means=[mean(v) for v in monthly.values() if v]

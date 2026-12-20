@@ -1,5 +1,5 @@
 
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard, Map, CloudSun, Sprout, Leaf,
   Search, Bell, Droplets, Thermometer, Trees,
@@ -202,6 +202,7 @@ function App() {
   const [apiLoading, setApiLoading] = useState(false);
   const [apiError, setApiError] = useState("");
   const [apiResult, setApiResult] = useState(null);
+  const recommendationRequestId = useRef(0);
   const [soilPh, setSoilPh] = useState("");
   const [season, setSeason] = useState("kharif");
   const [dateStart, setDateStart] = useState("2025-06-01");
@@ -358,23 +359,30 @@ function App() {
     setSearch("");
   };
 
+  const invalidateRecommendations = () => {
+    recommendationRequestId.current += 1;
+    setApiLoading(false);
+    setApiError("");
+    setApiResult(null);
+    setSubmitted(false);
+  };
+
   const selectDistrict = (name) => {
+    invalidateRecommendations();
     setSelectedName(name);
     setGpmDataLoading(true);
     setFarmer(prev => ({ ...prev, district: name }));
-    setApiResult(null);
     setSatelliteResults({ modis: null, smap: null });
   };
 
   const updateFarmer = (field, value) => {
+    invalidateRecommendations();
     setFarmer(prev => ({ ...prev, [field]: value }));
     if (field === "district") { setSelectedName(value); setGpmDataLoading(true); }
-    setSubmitted(false);
-    setApiResult(null);
-    setApiError("");
   };
 
   const requestDistrictRecommendations = async () => {
+    const requestId = ++recommendationRequestId.current;
     setApiLoading(true);
     setApiError("");
     setApiResult(null);
@@ -394,12 +402,13 @@ function App() {
             farmer.priority.toLowerCase().includes("soil") ? "soil_health" :
             farmer.priority.toLowerCase().includes("climate") ? "risk" : "balanced"
       });
+      if (requestId !== recommendationRequestId.current) return;
       setApiResult(payload);
       setSubmitted(true);
     } catch (error) {
-      setApiError(error.message);
+      if (requestId === recommendationRequestId.current) setApiError(error.message);
     } finally {
-      setApiLoading(false);
+      if (requestId === recommendationRequestId.current) setApiLoading(false);
     }
   };
 
@@ -638,8 +647,8 @@ function App() {
               <option key={d.name}>{d.name}</option>
             ))}
           </select>
-          <label className="text-xs text-gray-600">Start date<input type="date" className="input-field mt-1 block" value={dateStart} onChange={e => { setDateStart(e.target.value); setApiResult(null); setGpmDataLoading(true); }}/></label>
-          <label className="text-xs text-gray-600">End date<input type="date" className="input-field mt-1 block" min={dateStart} value={dateEnd} onChange={e => { setDateEnd(e.target.value); setApiResult(null); setGpmDataLoading(true); }}/></label>
+          <label className="text-xs text-gray-600">Start date<input type="date" className="input-field mt-1 block" value={dateStart} onChange={e => { invalidateRecommendations(); setDateStart(e.target.value); setGpmDataLoading(true); }}/></label>
+          <label className="text-xs text-gray-600">End date<input type="date" className="input-field mt-1 block" min={dateStart} value={dateEnd} onChange={e => { invalidateRecommendations(); setDateEnd(e.target.value); setGpmDataLoading(true); }}/></label>
         </div>
       </section>
 
@@ -837,13 +846,13 @@ function App() {
               type="number" min="0" max="14" step="0.1"
               className="input-field mt-2"
               value={soilPh}
-              onChange={e => { setSoilPh(e.target.value); setApiResult(null); }}
+              onChange={e => { invalidateRecommendations(); setSoilPh(e.target.value); }}
             />
           </label>
 
           <label className="form-label">
             Growing season
-            <select className="input-field mt-2" value={season} onChange={e => { setSeason(e.target.value); setApiResult(null); }}>
+            <select className="input-field mt-2" value={season} onChange={e => { invalidateRecommendations(); setSeason(e.target.value); }}>
               <option value="kharif">Kharif</option>
               <option value="rabi">Rabi</option>
               <option value="summer">Summer</option>
@@ -852,11 +861,11 @@ function App() {
 
           <label className="form-label">
             Climate period — start
-            <input type="date" className="input-field mt-2" value={dateStart} onChange={e => { setDateStart(e.target.value); setApiResult(null); setGpmDataLoading(true); }} />
+            <input type="date" className="input-field mt-2" value={dateStart} onChange={e => { invalidateRecommendations(); setDateStart(e.target.value); setGpmDataLoading(true); }} />
           </label>
           <label className="form-label">
             Climate period — end
-            <input type="date" className="input-field mt-2" value={dateEnd} min={dateStart} onChange={e => { setDateEnd(e.target.value); setApiResult(null); setGpmDataLoading(true); }} />
+            <input type="date" className="input-field mt-2" value={dateEnd} min={dateStart} onChange={e => { invalidateRecommendations(); setDateEnd(e.target.value); setGpmDataLoading(true); }} />
           </label>
 
           <label className="form-label sm:col-span-2">

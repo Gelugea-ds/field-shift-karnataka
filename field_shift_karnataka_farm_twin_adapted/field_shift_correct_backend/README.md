@@ -9,16 +9,16 @@ Field Shift is an existing React/Vite + FastAPI prototype for Karnataka farm dec
 | NASA POWER Daily API | Live point/district-grid queries; 3 attempts; 12-hour successful-response disk cache | Temperature, corrected precipitation, humidity, wind and solar, with period and live/cached status |
 | KSRSAC/K-GIS district boundary GeoJSON | Bundled, transformed EPSG:32643 to EPSG:4326; 31 names and valid non-overlapping polygons; served locally. NIC admin2024 is the live network fallback, with successful results cached 30 days. | Full district polygons, including Vijayanagara |
 | SMAP SPL3SMP_E.006 | CMR/download/QA processing code present; no granules or processed raster bundled | Unavailable unless SMAP_RASTER is set |
-| GPM IMERG Final GPM_3IMERGDF.07 | CMR discovery + NASA Harmony/HOSS bbox/variable subsetting, daily product validation, district-area statistics, summary cache, and district/timeseries API implemented; no verified downloaded granules in this workspace | Unavailable until backend Earthdata token or username/password is configured and `POST /satellite/gpm/process` retrieves and processes spatial subsets. No Early/Late fallback. |
+| GPM IMERG Final GPM_3IMERGDF.07 | CMR discovery + NASA Harmony/HOSS bbox/variable subsetting, daily product validation, district-area statistics, summary cache, and district/timeseries API implemented; downloaded granules and a verified local Mysuru summary are present | Unavailable until backend Earthdata token or username/password is configured and `POST /satellite/gpm/process` retrieves and processes spatial subsets. No Early/Late fallback. |
 | MODIS MOD13Q1.061 | AppEEARS district/date/layer subset, native-grid validation, strict QA processing, and Earthdata full-tile fallback implemented | Retrieval starts only after an explicit POST; it uses AppEEARS credentials when available, then Earthdata credentials or token for fallback |
 | ECOSTRESS LST/ET | Discovery/download and QA processing code present; no granules/raster bundled | Unavailable unless raster paths are set |
 | GAEZ | Crop-specific raster sampling hooks; no validated crop layers bundled | Unavailable until individual crop layers are configured |
 
-NASA POWER is operational. GPM pipeline code is integrated, but no GPM granules or actual GPM district summaries were generated in this workspace. The GPM endpoint reports unavailable until a real download and processing succeeds; a mocked test is not a live NASA test. Other satellite catalogue entries are not claims that data have been downloaded.
+NASA POWER live access and Earthdata authentication passed the live verification check. The local workspace contains a verified GPM Mysuru summary for 2025-09-20 through 2025-09-26 from seven downloaded Final Run granules; its API reports cached data. MODIS and SMAP also have some local processed summaries, while coverage varies by district and date. A mocked test is not a live NASA test, and local caches are not bundled source data.
 
 ## Setup (Windows PowerShell)
 
-    cd "C:\Users\Argha Maity\Downloads\field_shift_karnataka_farm_twin_adapted\field_shift_correct_backend"
+    cd "D:\nasa\field_shift_karnataka_farm_twin_adapted\field_shift_correct_backend"
     ..\.venv\Scripts\Activate.ps1
     Copy-Item .env.example .env
     pip install -r requirements.txt
@@ -63,7 +63,7 @@ GPM endpoints also include `/satellite/gpm/status` and `/satellite/gpm/metadata`
 
 GPM daily product uses the top-level V07 `precipitation` variable, units `mm/day`, fill values masked, and CF scale/offset decoded by xarray. The service also requests `precipitation_cnt` and reports its mean valid half-hour sample count as coverage context; it is not treated as a NASA quality score, and no undocumented count threshold discards precipitation values. Daily district values are cosine-latitude area-weighted means of valid pixel centers inside the Karnataka district polygon. Temporal coverage is valid observed days divided by requested days; spatial coverage is valid in-district weight divided by all in-district weight; missing days/pixels remain missing. The period total sums daily district means, not pixels. Cache key includes product, version, canonical district, dates, and processing version. Each response reports `processed_at_utc`, source files, granule IDs, valid counts, spatial/temporal coverage, and failures.
 
-When a matching cached GPM summary has at least 80% temporal and mean spatial coverage and its date months fit the requested season, recommendation water scoring uses GPM instead of POWER rainfall. Otherwise it uses POWER rainfall (or an explicitly configured seasonal GPM raster), never adds both rainfall totals together. POWER remains available as a separate comparison series, and differences do not constitute validation. The 80% cutoff and seasonal month mapping are conservative application policy settings, not NASA data quality certification.
+GPM summaries are reported as informational evidence and are excluded from crop and rotation scoring. The recommendation route removes GPM period values and configured seasonal GPM rasters from its scoring inputs because catalogue crop-water needs are indicative and a requested period total is not necessarily a full growing-season water budget. NASA POWER remains the rainfall input to the prototype score. POWER and GPM remain separate in the dashboard; their differences do not constitute validation.
 
 ## Model and limits
 

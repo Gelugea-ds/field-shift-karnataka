@@ -14,6 +14,13 @@ def test_climate_analysis_indicators():
     assert r["annual_rainfall_p20_mm"] is not None
 
 
+def test_missing_rainfall_day_breaks_dry_spell():
+    p={"PRECTOTCORR":{"20240101":0,"20240103":0}}
+    r=analyze_daily_parameters(p)
+    assert r["longest_dry_spell_days"]==1
+    assert r["rainfall_completeness_pct"]==66.7
+
+
 def test_seasonal_rainfall():
     p={"PRECTOTCORR":{"20240601":10,"20240701":20,"20250101":50}}
     r=seasonal_rainfall(p,[6,7,8,9,10])
